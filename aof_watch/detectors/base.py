@@ -26,12 +26,27 @@ if TYPE_CHECKING:
 AnyEvent = Event | AlertEvent | LivenessEvent
 
 # Evaluation order matters: campaign consumes annotations produced earlier.
-ORDER = ("tool-fingerprint", "signature", "patterns", "cve", "recon", "auth-abuse", "campaign", "sensor-health")
+ORDER = (
+    "tool-fingerprint",
+    "signature",
+    "patterns",
+    "cve",
+    "recon",
+    "distributed",
+    "automation",
+    "auth-abuse",
+    "campaign",
+    "sensor-health",
+)
 
 RECOMMENDED: dict[str, list[str]] = {
     "tool-fingerprint": ["Check whether this client is an authorised scanner or test job."],
     "recon": ["Review the source's request log for follow-up exploitation attempts.",
               "Consider rate limiting or blocking the source at the edge if not authorised."],
+    "automation": ["Confirm whether the source is an authorised API client, integration, or health check "
+                   "before treating it as hostile.",
+                   "If unexpected, review the source's request paths, authentication state, and User-Agent "
+                   "for automated scraping or probing."],
     "auth-guessing": ["Check the targeted accounts for lockouts or unusual sessions.",
                       "Consider rate limiting the login endpoint for this source."],
     "auth-spray": ["Identify the usernames targeted and enforce MFA / reset where needed.",
