@@ -45,6 +45,7 @@ campaign_adaptive_gap = true
 campaign_min_stages = 2
 campaign_min_confidence = 0.65
 campaign_stage_enum_paths = 10
+campaign_enum_4xx_ratio = 0.5
 
 [sensor]
 trusted_proxies = []

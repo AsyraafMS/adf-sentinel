@@ -67,6 +67,7 @@ DETECT_DEFAULTS: dict[str, Any] = {
     "campaign_min_stages": 2,
     "campaign_min_confidence": 0.65,
     "campaign_stage_enum_paths": 10,
+    "campaign_enum_4xx_ratio": 0.5,
 }
 SENSOR_DEFAULTS: dict[str, Any] = {
     "trusted_proxies": [],
@@ -329,8 +330,9 @@ def config_from_dict(raw: dict[str, Any], base_dir: str = ".", source_path: str 
               "campaign_single_tool_min_episodes", "campaign_min_stages", "campaign_stage_enum_paths"):
         if detect[k] < 1:
             errors.append(f"detect.{k}: must be >= 1")
-    if not 0.0 <= detect["campaign_min_confidence"] <= 1.0:
-        errors.append("detect.campaign_min_confidence: must be in 0.0..1.0")
+    for k in ("campaign_min_confidence", "campaign_enum_4xx_ratio"):
+        if not 0.0 <= detect[k] <= 1.0:
+            errors.append(f"detect.{k}: must be in 0.0..1.0")
 
     proxies = []
     for cidr in sensor["trusted_proxies"]:
