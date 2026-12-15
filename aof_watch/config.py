@@ -64,6 +64,9 @@ DETECT_DEFAULTS: dict[str, Any] = {
     "campaign_min_tools": 2,
     "campaign_single_tool_min_episodes": 5,
     "campaign_adaptive_gap": True,
+    "campaign_min_stages": 2,
+    "campaign_min_confidence": 0.65,
+    "campaign_stage_enum_paths": 10,
 }
 SENSOR_DEFAULTS: dict[str, Any] = {
     "trusted_proxies": [],
@@ -323,9 +326,11 @@ def config_from_dict(raw: dict[str, Any], base_dir: str = ".", source_path: str 
             errors.append(f"detect.{k}: must be > 0")
     for k in ("recon_min_requests", "recon_min_paths", "auth_min_failures", "auth_min_usernames",
               "auth_success_after_failures", "campaign_min_episodes", "campaign_min_tools",
-              "campaign_single_tool_min_episodes"):
+              "campaign_single_tool_min_episodes", "campaign_min_stages", "campaign_stage_enum_paths"):
         if detect[k] < 1:
             errors.append(f"detect.{k}: must be >= 1")
+    if not 0.0 <= detect["campaign_min_confidence"] <= 1.0:
+        errors.append("detect.campaign_min_confidence: must be in 0.0..1.0")
 
     proxies = []
     for cidr in sensor["trusted_proxies"]:

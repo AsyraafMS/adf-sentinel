@@ -42,6 +42,9 @@ campaign_min_attack_episodes = 2
 campaign_min_tools = 2
 campaign_single_tool_min_episodes = 5
 campaign_adaptive_gap = true
+campaign_min_stages = 2
+campaign_min_confidence = 0.65
+campaign_stage_enum_paths = 10
 
 [sensor]
 trusted_proxies = []
