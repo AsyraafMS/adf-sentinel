@@ -135,6 +135,42 @@ Alert `id` is `sha256(key + "|" + first_utc)[:16]`, making replays deterministic
 - `python3 -m aof_watch replay -c CONFIG FILE [FILE ...] [--no-notify]` — deterministic event-time replay (auto-detects Suricata `eve.json` vs access log; supports `.gz`). `--no-notify` writes alerts as JSONL to stdout and summary JSON to stderr.
 - `python3 -m aof_watch score -c CONFIG --since ISO --until ISO [--alerts PATH]` — compute time-to-detect, alert mix, and suppressed counts for a window.
 - `python3 -m aof_watch eval [--scenarios DIR]` — run the labelled scenario corpus, print per-class precision/recall JSON, exit `1` on any regression.
+- `python3 -m aof_watch dashboard -c CONFIG [--host 127.0.0.1] [--port 8787] [--alerts PATH ...]` — serve the read-only trends web dashboard over local alert, decision, and status files.
+
+## Dashboard
+
+AOF Watch includes a zero-dependency, read-only web dashboard (`aof_watch/dashboard/`) that visualizes alert trends directly from AOF Watch's own output files — every enabled `file` notification channel in `CONFIG`, any extra `--alerts PATH` JSONL files, plus `state_dir/decisions.jsonl` and `state_dir/status.json`.
+
+```bash
+python3 -m aof_watch dashboard -c examples/aof-watch.toml
+# Bind an ephemeral port or include archived alert files:
+python3 -m aof_watch dashboard -c examples/aof-watch.toml --port 0 --alerts ./archive-alerts.jsonl
+```
+
+**What it shows** (auto-refreshes every 30 s, with `24h` / `7d` / `all` range selector):
+
+- **Summary cards**: total alerts, critical+high count, suppressed count (and top reason), active sources, and last alert UTC time.
+- **Alerts over time**: responsive SVG stacked bar chart by severity (`critical` / `high` / `medium` / `low` / `info`) with hover tooltips (hourly buckets for `24h`, daily for `7d` / `all`).
+- **By category**: horizontal breakdown bars (click any category to filter the recent-alerts table).
+- **Campaigns**: confidence history trend SVG (with the `0.65` gate line) and table showing severity, confidence, variant, episodes, tools, stages, adaptation, source, and asset.
+- **Top sources & top assets**: ranked tables of the top 10 sources and assets.
+- **Recent alerts**: newest 50 alerts with category and severity filters.
+
+**Read-only HTTP API** (`GET` only; `since` / `until` accept ISO-8601 UTC or epoch seconds; empty means all time):
+
+- `GET /` — single-page HTML dashboard (inline CSS, no external fonts or CDN assets).
+- `GET /static/app.js` — vanilla JS client (`Content-Type: text/javascript`).
+- `GET /api/summary?since=&until=` — totals (`alerts`, `by_severity`, `by_category`, `suppressed`, `suppressed_reasons`, `active_sources`, `last_alert_utc`), `range`, `status` (`status.json`), and per-file `files` counts (`alerts`, `bad_lines`).
+- `GET /api/timeseries?bucket=hour|day&since=&until=` — zero-filled buckets capped at 500 points (auto-switches `hour` → `day` or truncates to the last 500 buckets on long spans).
+- `GET /api/top?dim=source|asset|category&limit=10&since=&until=` — ranked `[{name, count}]` list.
+- `GET /api/campaigns?since=&until=` — chronological campaign alert rows with confidence, episode, tool, stage, adaptation, and variant features.
+- `GET /api/alerts?limit=50&since=&until=&category=&severity=` — newest-first trimmed alert rows.
+
+**Security & operational notes**:
+
+- **Read-only & loopback by default**: binds `127.0.0.1:8787` by default and rejects non-`GET`/`HEAD` requests with `405`. Binding to a non-loopback `--host` prints a stderr warning because alert and telemetry data is sensitive; keep the server on loopback (or behind an authenticated reverse proxy / SSH tunnel).
+- **Resilient per-request reads**: files are read on demand (up to the last 50,000 lines per file), tolerating missing files, empty files, malformed JSON lines, and unknown alert schemas without returning `500`.
+- **Strict CSP & XSS defence**: `/` serves `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'` and `X-Content-Type-Options: nosniff`; all attacker-controlled alert strings are sanitised/redacted server-side and inserted exclusively via `textContent` on the client.
 
 ## What's new in v0.3 (from v0.2)
 
