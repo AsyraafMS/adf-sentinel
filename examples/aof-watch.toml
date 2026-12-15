@@ -13,6 +13,7 @@ status_every_s = 15
 heartbeat_s = 0
 allowed_lateness_s = 5
 resume = false
+allowlist_enabled = true
 
 [policy]
 min_severity = "low"
@@ -100,3 +101,14 @@ url = "${AOFW_SLACK_WEBHOOK}"
 min_severity = "high"
 timeout_s = 5
 retries = 3
+
+# Optional time-boxed allowlist entries for authorised scanners, pentest teams, or partners.
+# Suppresses delivery with an audit record in decisions.jsonl ("allowlisted: <name>").
+# [[allowlist]]
+# name = "q4-pentest"
+# reason = "authorized Q4 pentest SEC-123"
+# cidr = ["10.20.0.0/16", "203.0.113.7"]
+# ua_regex = "(?i)(tenable|nessus|qualys|rapid7)"
+# asset = "demo-app"
+# categories = ["recon", "tool-fingerprint", "campaign"]
+# expires_utc = "2026-12-31T00:00:00Z"
