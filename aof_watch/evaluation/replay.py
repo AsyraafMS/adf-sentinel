@@ -39,9 +39,11 @@ class ReplayResult:
     first_event_utc: str
     last_event_utc: str
     alerts: list[dict[str, Any]] = field(default_factory=list)
+    allowlisted: int = 0
+    allowlist: list[dict[str, Any]] = field(default_factory=list)
 
     def summary(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "files": self.files,
             "events": self.events,
             "liveness_events": self.liveness_events,
@@ -50,11 +52,15 @@ class ReplayResult:
             "findings": self.findings,
             "alerts": len(self.alerts),
             "suppressed": self.suppressed,
+            "allowlisted": self.allowlisted,
             "by_category": self.by_category,
             "by_severity": self.by_severity,
             "first_event_utc": self.first_event_utc,
             "last_event_utc": self.last_event_utc,
         }
+        if self.allowlist:
+            out["allowlist"] = self.allowlist
+        return out
 
 
 def _access_parser_for(cfg: Config, proxies: TrustedProxies) -> AccessLogParser:
@@ -127,6 +133,8 @@ def replay_lines(cfg: Config, lines: Iterable[str], *, notify: bool = False,
         first_event_utc=iso(engine.first_event_ts),
         last_event_utc=iso(engine.last_event_ts),
         alerts=alerts,
+        allowlisted=engine.allowlisted,
+        allowlist=engine.allowlist_status(),
     )
 
 
@@ -197,4 +205,6 @@ def replay_files(cfg: Config, paths: list[str], *, notify: bool = True,
         first_event_utc=iso(engine.first_event_ts),
         last_event_utc=iso(engine.last_event_ts),
         alerts=alerts,
+        allowlisted=engine.allowlisted,
+        allowlist=engine.allowlist_status(),
     )

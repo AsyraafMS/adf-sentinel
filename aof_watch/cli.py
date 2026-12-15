@@ -240,6 +240,22 @@ def _cmd_cve_list(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_allowlist_list(args: argparse.Namespace) -> int:
+    cfg = _load_or_exit(args.config)
+    if cfg is None:
+        return 2
+    now = time.time()
+    entries = [{**e.to_summary_dict(now), "matches": 0} for e in cfg.allowlist]
+    _print_json({
+        "ok": True,
+        "config": cfg.source_path,
+        "allowlist_enabled": bool(cfg.engine.get("allowlist_enabled", True)),
+        "count": len(entries),
+        "entries": entries,
+    })
+    return 0
+
+
 def _cmd_brandwatch(args: argparse.Namespace) -> int:
     cfg = _load_or_exit(args.config)
     if cfg is None:
@@ -339,6 +355,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_cve_list.add_argument("-c", "--config", default=None,
                             help="Optional path to TOML configuration file.")
     p_cve_list.set_defaults(func=_cmd_cve_list)
+
+    p_al = sub.add_parser("allowlist", help="Inspect configured allowlist / suppression entries.")
+    al_sub = p_al.add_subparsers(dest="allowlist_command", required=True)
+    p_al_list = al_sub.add_parser("list", help="Print configured allowlist entries as JSON.")
+    p_al_list.add_argument("-c", "--config", required=True, help="Path to TOML configuration file.")
+    p_al_list.set_defaults(func=_cmd_allowlist_list)
 
     p_bw = sub.add_parser("brandwatch", help="Scan for lookalike/phishing domains impersonating protected brands.")
     p_bw.add_argument("-c", "--config", required=True, help="Path to TOML configuration file.")

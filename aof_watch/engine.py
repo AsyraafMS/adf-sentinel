@@ -15,6 +15,7 @@ import time
 from collections import Counter
 from typing import Any, TextIO
 
+from aof_watch.allowlist import Allowlist
 from aof_watch.clock import EventClock
 from aof_watch.config import Config
 from aof_watch.detectors import Detector, build_detectors
@@ -56,6 +57,7 @@ class Engine:
         self.detectors: list[Detector] = build_detectors(cfg, self.ua)
         self.health: HealthDetector | None = next(
             (d for d in self.detectors if isinstance(d, HealthDetector)), None)
+        self.allowlist = Allowlist.from_config(cfg)
         self.policy = Policy(cfg)
         self.decision_log = decision_log if decision_log is not None else DecisionLog(None)
         self.outbox = outbox
@@ -66,6 +68,8 @@ class Engine:
         self.findings = 0
         self.notify = 0
         self.suppress = 0
+        self.allowlisted = 0
+        self.allowlist_matches: Counter[str] = Counter()
         self.by_category: Counter[str] = Counter()
         self.by_severity: Counter[str] = Counter()
         self.first_event_ts: float | None = None
@@ -76,6 +80,23 @@ class Engine:
     def _handle_finding(self, f: Finding, *, replay: bool,
                         wall_now: float | None) -> dict[str, Any] | None:
         self.findings += 1
+        matched = self.allowlist.match(f, f.ts)
+        if matched is not None:
+            self.allowlisted += 1
+            self.allowlist_matches[matched] += 1
+            self.suppress += 1
+            self.decision_log.write({
+                "kind": "decision",
+                "decision": "suppress",
+                "reason": f"allowlisted: {matched}",
+                "key": f.key,
+                "category": f.category,
+                "severity": f.severity,
+                "event_utc": iso(f.ts),
+                "asset": f.asset,
+                "source": f.src,
+            })
+            return None
         created_ts = f.ts if replay else (wall_now if wall_now is not None else time.time())
         decision = self.policy.decide(f, created_ts=created_ts)
         self.decision_log.write(decision.record())
@@ -146,9 +167,16 @@ class Engine:
                     emitted.append(alert)
         return emitted
 
+    def allowlist_status(self) -> list[dict[str, Any]]:
+        """Per-entry match counters in configuration order."""
+        return [
+            {"name": e.name, "matches": self.allowlist_matches.get(e.name, 0)}
+            for e in self.allowlist.entries
+        ]
+
     def status(self, *, now: float | None = None) -> dict[str, Any]:
         """Return a status snapshot suitable for ``state_dir/status.json``."""
-        return {
+        st: dict[str, Any] = {
             "updated_utc": iso(time.time() if now is None else now),
             "events": self.events,
             "liveness_events": self.liveness_events,
@@ -156,12 +184,16 @@ class Engine:
             "findings": self.findings,
             "notify": self.notify,
             "suppress": self.suppress,
+            "allowlisted": self.allowlisted,
             "late_dropped": self.clock.late_dropped,
             "by_category": dict(self.by_category),
             "by_severity": dict(self.by_severity),
             "watermarks": {k: iso(v) for k, v in self.clock.watermarks.items()},
             "outbox": self.outbox.stats() if self.outbox is not None else {},
         }
+        if self.allowlist.entries:
+            st["allowlist"] = self.allowlist_status()
+        return st
 
     def checkpoint(self, followers: dict[str, FileFollower] | None = None) -> dict[str, Any]:
         """Serialise offsets, clock, detector windows and policy state."""
@@ -179,6 +211,8 @@ class Engine:
                 "findings": self.findings,
                 "notify": self.notify,
                 "suppress": self.suppress,
+                "allowlisted": self.allowlisted,
+                "allowlist_matches": dict(self.allowlist_matches),
                 "by_category": dict(self.by_category),
                 "by_severity": dict(self.by_severity),
             },
@@ -211,6 +245,13 @@ class Engine:
             self.findings = int(counters.get("findings", 0))
             self.notify = int(counters.get("notify", 0))
             self.suppress = int(counters.get("suppress", 0))
+            self.allowlisted = int(counters.get("allowlisted", 0))
+            raw_al = counters.get("allowlist_matches", {})
+            self.allowlist_matches = (
+                Counter({str(k): int(v) for k, v in raw_al.items()})
+                if isinstance(raw_al, dict)
+                else Counter()
+            )
             self.by_category = Counter({str(k): int(v) for k, v in counters.get("by_category", {}).items()})
             self.by_severity = Counter({str(k): int(v) for k, v in counters.get("by_severity", {}).items()})
 

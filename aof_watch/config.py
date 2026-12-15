@@ -11,10 +11,12 @@ from __future__ import annotations
 import ipaddress
 import os
 import re
+import time
 import tomllib
 from dataclasses import dataclass, field
 from typing import Any
 
+from aof_watch.allowlist import AllowlistEntry, validate_allowlist_entry
 from aof_watch.brandwatch.candidates import is_valid_domain, is_valid_label, normalize_domain
 from aof_watch.detectors.cve import CveRuleError, load_cve_rules, validate_tags
 from aof_watch.kev import load_kev_cache, resolve_kev_path
@@ -38,6 +40,7 @@ ENGINE_DEFAULTS: dict[str, Any] = {
     "heartbeat_s": 0.0,
     "allowed_lateness_s": 5.0,
     "resume": False,
+    "allowlist_enabled": True,
 }
 POLICY_DEFAULTS: dict[str, Any] = {
     "min_severity": "low",
@@ -104,8 +107,17 @@ BRANDWATCH_DEFAULTS: dict[str, Any] = {
     "timeout_s": 5.0,
     "http_max_bytes": 200_000,
 }
+ALLOWLIST_DEFAULTS: dict[str, Any] = {
+    "name": None,
+    "reason": None,
+    "cidr": [],
+    "ua_regex": "",
+    "asset": "",
+    "categories": [],
+    "expires_utc": "",
+}
 
-TOP_LEVEL = {"engine", "policy", "detect", "sensor", "asset", "access_log", "notify", "brandwatch"}
+TOP_LEVEL = {"engine", "policy", "detect", "sensor", "asset", "access_log", "notify", "brandwatch", "allowlist"}
 ACCESS_FORMATS = ("nginx-json", "envoy-json", "json")
 NOTIFY_TYPES = ("file", "stdout", "webhook", "slack")
 FIELD_NAMES = ("ts", "src", "xff", "method", "uri", "path", "query", "status", "ua", "host",
@@ -171,6 +183,7 @@ class Config:
     brandwatch: dict[str, Any] = field(default_factory=lambda: {
         k: (list(v) if isinstance(v, list) else v) for k, v in BRANDWATCH_DEFAULTS.items()
     })
+    allowlist: list[AllowlistEntry] = field(default_factory=list)
 
     def asset(self, name: str) -> AssetCfg | None:
         for a in self.assets:
@@ -550,12 +563,21 @@ def config_from_dict(raw: dict[str, Any], base_dir: str = ".", source_path: str 
             backoff_s=s["backoff_s"], path=_resolve_path(base_dir, s["path"]), url=s["url"],
             secret=s["secret"], unresolved=[u.split(":", 1)[1] for u in mine]))
 
+    allowlist: list[AllowlistEntry] = []
+    seen_allowlist: set[str] = set()
+    for i, a in enumerate(_array(raw.get("allowlist"), "allowlist", errors)):
+        where = f"allowlist[{i}]"
+        s = _section(a, where, ALLOWLIST_DEFAULTS, errors)
+        entry = validate_allowlist_entry(s, where, seen_allowlist, errors)
+        if entry is not None:
+            allowlist.append(entry)
+
     if errors:
         raise ConfigError(errors)
     return Config(engine=engine, policy=policy, detect=detect, sensor=sensor, assets=assets,
                   access_logs=logs, notify=channels, base_dir=base_dir, source_path=source_path,
                   placeholders_resolved=resolved, placeholders_unresolved=unresolved,
-                  cve_rules=cve_rules, brandwatch=brandwatch)
+                  cve_rules=cve_rules, brandwatch=brandwatch, allowlist=allowlist)
 
 
 def load_config(path: str) -> Config:
@@ -581,7 +603,7 @@ def default_config(base_dir: str = ".", **overrides: Any) -> Config:
     return config_from_dict(raw, base_dir=base_dir)
 
 
-def summary(cfg: Config) -> dict[str, Any]:
+def summary(cfg: Config, *, now: float | None = None) -> dict[str, Any]:
     """JSON-ready summary of a resolved config (secrets masked) for ``check-config``."""
     def chan(c: NotifyCfg) -> dict[str, Any]:
         d: dict[str, Any] = {"name": c.name, "type": c.type, "enabled": c.enabled, "local": c.local,
@@ -601,6 +623,7 @@ def summary(cfg: Config) -> dict[str, Any]:
         if cfg.cve_rules is not None
         else len(load_cve_rules(cfg.detect.get("cve_rules_dir", "")))
     )
+    now_ts = time.time() if now is None else float(now)
     return {
         "ok": True,
         "config": cfg.source_path,
@@ -612,6 +635,7 @@ def summary(cfg: Config) -> dict[str, Any]:
         "access_logs": [{"name": a.name, "path": a.path, "format": a.format, "asset": a.asset,
                          "hosts": a.hosts, "fields": a.fields} for a in cfg.access_logs],
         "channels": [chan(c) for c in cfg.notify],
+        "allowlist": [e.to_summary_dict(now_ts) for e in cfg.allowlist],
         "placeholders": {
             "resolved": sorted({p.split(":", 1)[1] for p in cfg.placeholders_resolved}),
             "unresolved": sorted({p.split(":", 1)[1] for p in cfg.placeholders_unresolved}),
