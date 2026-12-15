@@ -152,6 +152,22 @@ class TestConfig(unittest.TestCase):
         cfg_one = config_from_dict({"detect": {"campaign_enum_4xx_ratio": 1.0}})
         self.assertEqual(cfg_one.detect["campaign_enum_4xx_ratio"], 1.0)
 
+    def test_asset_tags_and_cve_config_keys(self) -> None:
+        cfg = config_from_dict({
+            "asset": [{"name": "iis", "ip": "10.0.0.5", "ports": [80], "tags": ["iis", "aspnet", "iis"]}],
+        })
+        self.assertEqual(cfg.assets[0].tags, ["iis", "aspnet"])
+        self.assertEqual(cfg.detect["cve_rules_dir"], "")
+        self.assertEqual(cfg.detect["cve_kev_path"], "")
+        s = summary(cfg)
+        self.assertGreaterEqual(s["cve_rules"], 3)
+        self.assertIn("kev_loaded", s)
+        self.assertEqual(s["assets"][0]["tags"], ["iis", "aspnet"])
+
+        with self.assertRaises(ConfigError) as ctx:
+            config_from_dict({"asset": [{"name": "bad", "tags": ["UPPER", "has space", ""]}]})
+        self.assertTrue(any("tags" in e for e in ctx.exception.errors))
+
 
 if __name__ == "__main__":
     unittest.main()
