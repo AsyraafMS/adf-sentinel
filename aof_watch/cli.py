@@ -11,6 +11,7 @@ from typing import Any, Sequence
 
 from aof_watch import __version__
 from aof_watch.config import Config, ConfigError, load_config, summary as config_summary
+from aof_watch.dashboard.server import run_server
 from aof_watch.engine import run_live
 from aof_watch.evaluation.metrics import evaluate_scenarios
 from aof_watch.evaluation.replay import replay_files
@@ -149,6 +150,20 @@ def _cmd_eval(args: argparse.Namespace) -> int:
     return 0 if report["ok"] else 1
 
 
+def _cmd_dashboard(args: argparse.Namespace) -> int:
+    cfg = _load_or_exit(args.config)
+    if cfg is None:
+        return 2
+    if not 0 <= args.port <= 65535:
+        _print_json({"ok": False, "error": "port must be in 0..65535"}, stream=sys.stderr)
+        return 2
+    try:
+        return run_server(cfg, host=args.host, port=args.port, extra_alerts=args.alerts)
+    except OSError as exc:
+        _print_json({"ok": False, "error": f"cannot bind {args.host}:{args.port}: {exc}"}, stream=sys.stderr)
+        return 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="aof_watch",
@@ -189,6 +204,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_eval = sub.add_parser("eval", help="Run the labelled scenario corpus and report per-class precision/recall.")
     p_eval.add_argument("--scenarios", default=None, help="Path to scenarios directory (default: tests/scenarios).")
     p_eval.set_defaults(func=_cmd_eval)
+
+    p_dash = sub.add_parser("dashboard", help="Serve a read-only web dashboard of alert trends over local output files.")
+    p_dash.add_argument("-c", "--config", required=True, help="Path to TOML configuration file.")
+    p_dash.add_argument("--host", default="127.0.0.1",
+                        help="Bind address (default: 127.0.0.1; prints a warning if non-loopback).")
+    p_dash.add_argument("--port", type=int, default=8787,
+                        help="Bind port (default: 8787; 0 picks a free port).")
+    p_dash.add_argument("--alerts", action="extend", nargs="+", default=[], metavar="PATH",
+                        help="Extra alert JSONL file(s) to include alongside configured file channels (repeatable).")
+    p_dash.set_defaults(func=_cmd_dashboard)
 
     return parser
 
