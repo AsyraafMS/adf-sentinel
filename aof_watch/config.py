@@ -100,7 +100,7 @@ TOP_LEVEL = {"engine", "policy", "detect", "sensor", "asset", "access_log", "not
 ACCESS_FORMATS = ("nginx-json", "envoy-json", "json")
 NOTIFY_TYPES = ("file", "stdout", "webhook", "slack")
 FIELD_NAMES = ("ts", "src", "xff", "method", "uri", "path", "query", "status", "ua", "host",
-               "bytes", "user", "location", "body", "request")
+               "bytes", "user", "location", "body", "headers", "request")
 LOCAL_CHANNEL_TYPES = ("file", "stdout")
 
 _PLACEHOLDER_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")

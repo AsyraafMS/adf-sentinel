@@ -75,6 +75,9 @@ path = "./nginx-access.log"
 format = "nginx-json"
 asset = "demo-app"
 hosts = { "app.example.org" = "demo-app", "*.example.org" = "demo-app" }
+# Optional: map custom JSON keys (dotted paths supported) for request bodies and headers.
+# The nginx-json preset already reads `request_body` and `headers` automatically when present.
+# fields = { body = "request_body", headers = "request.headers" }
 
 [[notify]]
 name = "audit-file"

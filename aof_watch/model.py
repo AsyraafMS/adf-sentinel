@@ -179,6 +179,9 @@ class Event:
     tool: str = ""
     tool_class: str = ""
     cve: str = ""
+    # Optional request telemetry captured when logged (used by detectors only; not in evidence).
+    body: str = ""
+    headers: dict[str, str] = field(default_factory=dict)
 
     kind = "http"
 

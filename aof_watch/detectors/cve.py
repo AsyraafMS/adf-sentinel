@@ -3,9 +3,11 @@
 Rules live in the bundled ``aof_watch/data/cve_rules.toml`` plus any ``*.toml``
 files in ``[detect] cve_rules_dir`` (loaded alphabetically after the bundled
 file; a rule with the same ``id`` replaces the bundled entry). Matching runs
-case-insensitively with ``re.search`` against the raw request target
-(``path`` or ``path?query``) and 1–2 percent-decoded passes so single- and
-double-encoded payloads (e.g. ``%2522``) are caught.
+case-insensitively with ``re.search`` against the raw + 1–2 percent-decoded
+request target (``pattern``), the logged request body (``body_regex``), and/or
+each logged header as ``name: value`` (``header_regex``). At least one of the
+three regexes must be configured per rule; a rule matches when any configured
+regex matches.
 
 Corroboration (``vuln-confirmed``, ``basis="inferred"``) is a **heuristic**:
 access logs do not include response bodies, so confirmation only infers likely
@@ -35,7 +37,8 @@ DEFAULT_SUCCESS_WINDOW_S = 60.0
 
 TAG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,31}$")
 _RULE_KEYS = frozenset({
-    "id", "name", "published", "stacks", "severity", "kev", "source", "methods", "pattern", "success",
+    "id", "name", "published", "stacks", "severity", "kev", "source", "methods",
+    "pattern", "body_regex", "header_regex", "success",
 })
 _SUCCESS_KEYS = frozenset({"statuses", "min_bytes", "window_s"})
 
@@ -92,8 +95,8 @@ class CveRule:
 
     id: str
     name: str
-    pattern: str
-    regex: re.Pattern[str]
+    pattern: str = ""
+    regex: re.Pattern[str] | None = None
     published: str = ""
     stacks: tuple[str, ...] = ()
     severity: str = ""  # empty = unset -> "high" if KEV else "medium"
@@ -101,6 +104,10 @@ class CveRule:
     source: str = ""
     methods: tuple[str, ...] = ()
     success: SuccessSpec | None = None
+    body_regex: str = ""
+    body_rx: re.Pattern[str] | None = None
+    header_regex: str = ""
+    header_rx: re.Pattern[str] | None = None
     stacks_set: frozenset[str] = field(init=False)
     methods_set: frozenset[str] = field(init=False)
 
@@ -169,6 +176,22 @@ def _parse_success(where: str, raw: Any, errors: list[str]) -> SuccessSpec | Non
     return SuccessSpec(statuses=tuple(statuses), min_bytes=min_bytes, window_s=window_s)
 
 
+def _parse_optional_regex(
+    where: str, key: str, entry: dict[str, Any], errors: list[str],
+) -> tuple[str, re.Pattern[str] | None, bool]:
+    if key not in entry or entry[key] is None:
+        return "", None, False
+    raw = entry[key]
+    if not isinstance(raw, str) or not raw:
+        errors.append(f"{where}.{key}: expected a non-empty string")
+        return "", None, True
+    try:
+        return raw, re.compile(raw, re.IGNORECASE), True
+    except re.error as exc:
+        errors.append(f"{where}.{key}: invalid regex ({exc})")
+        return raw, None, True
+
+
 def parse_cve_doc(doc: Any, *, source_label: str = "cve_rules.toml") -> tuple[list[CveRule], list[str]]:
     """Validate one parsed TOML rule document and return ``(rules, errors)``."""
     errors: list[str] = []
@@ -214,17 +237,11 @@ def parse_cve_doc(doc: Any, *, source_label: str = "cve_rules.toml") -> tuple[li
         else:
             name_s = name.strip()
 
-        pattern = entry.get("pattern")
-        rx: re.Pattern[str] | None = None
-        if not isinstance(pattern, str) or not pattern:
-            errors.append(f"{where}: pattern is required")
-            pattern_s = ""
-        else:
-            pattern_s = pattern
-            try:
-                rx = re.compile(pattern_s, re.IGNORECASE)
-            except re.error as exc:
-                errors.append(f"{where}.pattern: invalid regex ({exc})")
+        pattern_s, rx, has_pat = _parse_optional_regex(where, "pattern", entry, errors)
+        body_s, body_rx, has_body = _parse_optional_regex(where, "body_regex", entry, errors)
+        header_s, header_rx, has_hdr = _parse_optional_regex(where, "header_regex", entry, errors)
+        if not (has_pat or has_body or has_hdr):
+            errors.append(f"{where}: pattern is required unless body_regex or header_regex is set")
 
         published = entry.get("published", "")
         if not isinstance(published, str):
@@ -270,7 +287,7 @@ def parse_cve_doc(doc: Any, *, source_label: str = "cve_rules.toml") -> tuple[li
 
         success = _parse_success(where, entry.get("success"), errors)
 
-        if len(errors) == before and rx is not None:
+        if len(errors) == before and (rx is not None or body_rx is not None or header_rx is not None):
             rules.append(CveRule(
                 id=cid_s,
                 name=name_s,
@@ -283,6 +300,10 @@ def parse_cve_doc(doc: Any, *, source_label: str = "cve_rules.toml") -> tuple[li
                 source=source.strip(),
                 methods=tuple(methods),
                 success=success,
+                body_regex=body_s,
+                body_rx=body_rx,
+                header_regex=header_s,
+                header_rx=header_rx,
             ))
 
     return rules, errors
@@ -401,20 +422,48 @@ class CveRuleTable:
         self.rules: list[CveRule] = list(rules)
         self.by_id: dict[str, CveRule] = {r.id: r for r in self.rules}
 
-    def match(self, path: str, query: str = "", *, method: str = "",
-              asset_tags: frozenset[str] = frozenset()) -> list[CveRule]:
-        """Return every rule matching the request target, method, and asset stack tags."""
+    def match_with_source(
+        self, path: str, query: str = "", *, method: str = "",
+        asset_tags: frozenset[str] = frozenset(),
+        body: str = "", headers: dict[str, str] | None = None,
+    ) -> list[tuple[CveRule, str]]:
+        """Return ``[(rule, matched), ...]`` with ``matched`` in ``uri`` / ``body`` / ``header``."""
         p = path if isinstance(path, str) else ""
         q = query if isinstance(query, str) else ""
-        if not p and not q:
+        b = body[:MAX_PROBE] if isinstance(body, str) else ""
+        hdrs = headers if isinstance(headers, dict) else {}
+        if not p and not q and not b and not hdrs:
             return []
         candidates = [r for r in self.rules if r.applies_to(asset_tags) and r.matches_method(method)]
         if not candidates:
             return []
-        variants = _decode_variants(p, q)
-        if not variants:
-            return []
-        return [r for r in candidates if any(r.regex.search(v) for v in variants)]
+        variants = _decode_variants(p, q) if (p or q) else []
+        header_lines = (
+            [f"{str(k).lower()}: {v}" for k, v in hdrs.items()]
+            if hdrs and any(r.header_rx is not None for r in candidates)
+            else []
+        )
+        matched: list[tuple[CveRule, str]] = []
+        for r in candidates:
+            if r.regex is not None and variants and any(r.regex.search(v) for v in variants):
+                matched.append((r, "uri"))
+            elif r.body_rx is not None and b and r.body_rx.search(b):
+                matched.append((r, "body"))
+            elif r.header_rx is not None and header_lines and any(r.header_rx.search(h) for h in header_lines):
+                matched.append((r, "header"))
+        return matched
+
+    def match(
+        self, path: str, query: str = "", *, method: str = "",
+        asset_tags: frozenset[str] = frozenset(),
+        body: str = "", headers: dict[str, str] | None = None,
+    ) -> list[CveRule]:
+        """Return every rule matching the request target/body/headers, method, and asset tags."""
+        return [
+            r for r, _src in self.match_with_source(
+                path, query, method=method, asset_tags=asset_tags, body=body, headers=headers,
+            )
+        ]
 
 
 class _AttemptState:
@@ -470,14 +519,28 @@ class CveDetector(Detector):
             return [f"Confirm the host is patched / check vendor advisory {rule.source}"]
         return [f"Confirm the host is patched / check vendor advisory for {rule.id}"]
 
+    def _rule_features(self, rule: CveRule, is_kev: bool, **extra: Any) -> dict[str, Any]:
+        feat: dict[str, Any] = {
+            "cve": rule.id, "name": rule.name, "kev": is_kev, "stacks": list(rule.stacks),
+        }
+        for key, val in (("pattern", rule.pattern), ("body_regex", rule.body_regex),
+                         ("header_regex", rule.header_regex)):
+            if val:
+                feat[key] = val
+        feat.update(extra)
+        return feat
+
     def observe(self, ev: AnyEvent) -> list[Finding]:
         if not isinstance(ev, Event):
             return []
 
         tags = self._asset_tags.get(ev.asset, frozenset())
-        hits = self.table.match(ev.path, ev.query, method=ev.method, asset_tags=tags)
+        hits = self.table.match_with_source(
+            ev.path, ev.query, method=ev.method, asset_tags=tags,
+            body=ev.body, headers=ev.headers,
+        )
         if hits and not ev.cve:
-            ev.cve = hits[0].id
+            ev.cve = hits[0][0].id
 
         findings: list[Finding] = []
         ev_item: dict[str, Any] | None = None
@@ -492,7 +555,7 @@ class CveDetector(Detector):
 
         if hits:
             ev_item = evidence_item(ev)
-            for rule in hits:
+            for rule, matched_part in hits:
                 is_kev = rule.effective_kev(self.kev)
                 severity = rule.effective_severity(self.kev)
                 if rule.success is not None:
@@ -520,20 +583,14 @@ class CveDetector(Detector):
                         "count": 1,
                     }],
                     evidence=[ev_item],
-                    features={
-                        "cve": rule.id,
-                        "name": rule.name,
-                        "kev": is_kev,
-                        "stacks": list(rule.stacks),
-                        "pattern": rule.pattern,
-                    },
+                    features=self._rule_features(rule, is_kev, matched=matched_part),
                     recommended=self._recommended_attempt(rule),
                 ))
 
         # Corroboration check -> inferred vuln-confirmed.
         st = self.attempts.peek(entity_key)
         if st is not None and st.by_cve:
-            matched_ids = {r.id for r in hits}
+            matched_ids = {r.id for r, _src in hits}
             expired: list[str] = []
             for cid, (cur_ts, cur_path, cur_ev) in list(st.by_cve.items()):
                 rule = self.table.by_id.get(cid)
@@ -590,17 +647,10 @@ class CveDetector(Detector):
                         "count": 1,
                     }],
                     evidence=evidence,
-                    features={
-                        "cve": rule.id,
-                        "name": rule.name,
-                        "kev": is_kev,
-                        "stacks": list(rule.stacks),
-                        "pattern": rule.pattern,
-                        "status": ev.status,
-                        "bytes": ev.bytes,
-                        "attempt_utc": iso(att_ts),
-                        "window_s": spec.window_s,
-                    },
+                    features=self._rule_features(
+                        rule, is_kev, status=ev.status, bytes=ev.bytes,
+                        attempt_utc=iso(att_ts), window_s=spec.window_s,
+                    ),
                     recommended=self._recommended_attempt(rule) + list(RECOMMENDED["vuln-confirmed"]),
                 ))
             for cid in expired:
