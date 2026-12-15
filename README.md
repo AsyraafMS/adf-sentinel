@@ -20,9 +20,9 @@
                     EventClock (per-input watermark
                          + allowed lateness)
                                  ▼
-            Detectors (bounded per-(asset, entity) state)
-   tool-fingerprint · signature · patterns · cve · recon · auth-abuse
-                   campaign (inferred) · sensor-health
+            Detectors (bounded per-(asset, entity) / per-asset state)
+   tool-fingerprint · signature · patterns · cve · recon · distributed
+          automation · auth-abuse · campaign (inferred) · sensor-health
                                  ▼
             Policy Engine (notify-only, deterministic)
        min_severity · dedupe/update/reminder · hourly caps · KILL
@@ -63,6 +63,8 @@ python3 -m aof_watch run -c examples/aof-watch.toml --once
 | --- | --- | --- | --- |
 | `tool-fingerprint` | `low` (offensive) / `info` (scripted, monitor) | `measured` | First match of a client's User-Agent against `aof_watch/data/ua_signatures.toml` per `(tool, src, asset)`. Weak signal; never escalated alone. |
 | `recon` | `medium` | `measured` | `≥ recon_min_requests` (60) requests hitting `≥ recon_min_paths` (40) distinct paths within `recon_window_s` (60 s) from one entity to one asset. |
+| `recon` (`distributed`, multi-source) | `medium` | `inferred` | Multi-source, UA-agnostic sweep against one asset: `≥ distributed_min_sources` (3) distinct entities each issuing `≥ distributed_min_paths` (5) HTTP requests (with `≥ 50%` 4xx responses) within `distributed_window_s` (300 s) whose combined distinct paths (union) are `≥ distributed_min_paths` (5). Keyed per asset (`distributed\|<asset>`); independent of `campaign`. |
+| `automation` | `low` | `inferred` | Static-less HTTP burst from a non-offensive client: `≥ automation_min_requests` (25) requests across `≥ 5` distinct paths with `0` fetches of `automation_static_extensions` within `automation_window_s` (60 s). Weak UA-agnostic signal (known `offensive` UAs already alerted by `tool-fingerprint` are skipped); confirm whether the source is an authorised API client before escalating. |
 | `auth-guessing` | `medium` | `measured` | `≥ auth_min_failures` (10) failed auth responses (401/403 or 3xx bouncing back to `auth_paths`) within `auth_window_s` (300 s). |
 | `auth-spray` | `medium` | `measured` | `≥ auth_min_usernames` (5) distinct failing usernames (from request body or `user` field) within `auth_window_s` (300 s). |
 | `auth-success-after-failures` | `high` | `measured` | A state-changing success (`POST` etc. returning `auth_success_statuses`) after `≥ auth_success_after_failures` (5) prior failures from the same entity. |
@@ -94,7 +96,7 @@ Configuration is TOML with `${ENV_VAR}` expansion (unresolved placeholders error
 
 - **`[engine]`**: `state_dir` (`"./state"`), `eve_path` (`""`), `start_at` (`"end"` | `"begin"`), `poll_interval_s` (`0.5`), `status_every_s` (`15`), `heartbeat_s` (`0`), `allowed_lateness_s` (`5`), `resume` (`false`).
 - **`[policy]`**: `min_severity` (`"low"`), `dedupe_window_s` (`300`), `reminder_s` (`900`), `max_alerts_per_hour` (`60`), `max_critical_per_hour` (`30`), `kill_switch_file` (`"./KILL"`), `allowed_actions` (`["notify"]` — any other action is rejected).
-- **`[detect]`**: `recon_window_s` (`60`), `recon_min_requests` (`60`), `recon_min_paths` (`40`), `auth_window_s` (`300`), `auth_min_failures` (`10`), `auth_min_usernames` (`5`), `auth_success_after_failures` (`5`), `auth_paths`, `auth_fail_statuses` (`[401, 403]`), `auth_success_statuses` (`[200]`), `campaign_window_s` (`900`), `campaign_gap_s` (`8`), `campaign_gap_min_s` (`4`), `campaign_min_episodes` (`3`), `campaign_min_attack_episodes` (`2`), `campaign_min_tools` (`2`), `campaign_single_tool_min_episodes` (`5`), `campaign_adaptive_gap` (`true`), `campaign_min_stages` (`2`), `campaign_min_confidence` (`0.65`), `campaign_stage_enum_paths` (`10`), `campaign_enum_4xx_ratio` (`0.5`), `cve_rules_dir` (`""`), `cve_kev_path` (`""`).
+- **`[detect]`**: `recon_window_s` (`60`), `recon_min_requests` (`60`), `recon_min_paths` (`40`), `distributed_window_s` (`300`), `distributed_min_sources` (`3`), `distributed_min_paths` (`5`), `automation_window_s` (`60`), `automation_min_requests` (`25`), `automation_static_extensions` (`[".css", ".js", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".woff", ".woff2", ".ttf", ".map", ".webp"]`), `auth_window_s` (`300`), `auth_min_failures` (`10`), `auth_min_usernames` (`5`), `auth_success_after_failures` (`5`), `auth_paths`, `auth_fail_statuses` (`[401, 403]`), `auth_success_statuses` (`[200]`), `campaign_window_s` (`900`), `campaign_gap_s` (`8`), `campaign_gap_min_s` (`4`), `campaign_min_episodes` (`3`), `campaign_min_attack_episodes` (`2`), `campaign_min_tools` (`2`), `campaign_single_tool_min_episodes` (`5`), `campaign_adaptive_gap` (`true`), `campaign_min_stages` (`2`), `campaign_min_confidence` (`0.65`), `campaign_stage_enum_paths` (`10`), `campaign_enum_4xx_ratio` (`0.5`), `cve_rules_dir` (`""`), `cve_kev_path` (`""`).
 - **`[sensor]`**: `trusted_proxies` (CIDR list for X-Forwarded-For rightmost-untrusted resolution), optional `heartbeat_s` alias.
 - **`[brandwatch]`**: `domains` (`[]`, protected lowercase hostnames with 2+ labels), `keywords` (`["login", "secure", "verify", "support", "account", "update", "signin"]`), `tlds` (`["com", "net", "org", "co", "io", "my", "xyz", "top", "info", "online", "site", "click"]`), `max_candidates` (`500`, `1..5000`), `state_file` (`""` → `state_dir/brandwatch.json`), `timeout_s` (`5`), `http_max_bytes` (`200000`). Omitting the section leaves brandwatch unconfigured.
 - **`[[asset]]`**: `name`, `ip`, `ports`, optional `tags` (list of short lowercase stack tags such as `["iis", "aspnet"]` used to scope CVE rules).
@@ -346,6 +348,10 @@ python3 -m aof_watch dashboard -c examples/aof-watch.toml --port 0 --alerts ./ar
 - **Read-only & loopback by default**: binds `127.0.0.1:8787` by default and rejects non-`GET`/`HEAD` requests with `405`. Binding to a non-loopback `--host` prints a stderr warning because alert and telemetry data is sensitive; keep the server on loopback (or behind an authenticated reverse proxy / SSH tunnel).
 - **Resilient per-request reads**: files are read on demand (up to the last 50,000 lines per file), tolerating missing files, empty files, malformed JSON lines, and unknown alert schemas without returning `500`.
 - **Strict CSP & XSS defence**: `/` serves `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'` and `X-Content-Type-Options: nosniff`; all attacker-controlled alert strings are sanitised/redacted server-side and inserted exclusively via `textContent` on the client.
+
+## What's new in v0.8
+
+- **Evasion-resistant signals (`distributed` and `automation` detectors)**: adds two UA-agnostic detectors that catch rotating-IP sweeps and browser-UA-spoofing automation without relying on known scanner User-Agents — `distributed` aggregates 4xx-heavy reconnaissance across multiple entities hitting the same asset (`recon`, `medium`, `inferred`), and `automation` flags static-less HTTP bursts across distinct paths (`automation`, `low`, `inferred`), both independent of `campaign`.
 
 ## What's new in v0.3 (from v0.2)
 

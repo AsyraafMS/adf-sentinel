@@ -23,10 +23,12 @@ This repository contains **AOF Watch**, a standard-library-only Python 3.11+ sec
 ## How to extend AOF Watch
 
 ### Adding a detector
+Built-in detectors (in `ORDER`, `aof_watch/detectors/base.py`): `tool-fingerprint`, `signature`, `patterns`, `cve`, `recon`, `distributed`, `automation`, `auth-abuse`, `campaign`, `sensor-health`. (`distributed` and `automation` are independent evasion-resistant signals and must not feed `campaign`.)
+
 1. Create `aof_watch/detectors/<name>.py` subclassing `Detector` (`aof_watch/detectors/base.py`) and decorate it with `@register`.
 2. Use bounded state (`EntityStore` and `Cooldown` from `aof_watch/state.py`), implement `prune(now)`, `snapshot()`, and `restore(snap)`.
-3. Import the module in `aof_watch/detectors/__init__.py` and insert its name into `ORDER` in `aof_watch/detectors/base.py`.
-4. Add unit tests (below-threshold, threshold, and negative controls) in `tests/test_detectors.py` and, where appropriate, a labelled scenario in `tests/scenarios/`.
+3. Import the module in `aof_watch/detectors/__init__.py` and insert its name into `ORDER` in `aof_watch/detectors/base.py` (and add any new category to `CATEGORIES` in `aof_watch/model.py` and `RECOMMENDED` in `aof_watch/detectors/base.py`).
+4. Add unit tests (below-threshold, threshold, and negative controls) in `tests/test_detectors.py` (or a dedicated `tests/test_<feature>.py`) and, where appropriate, a labelled scenario in `tests/scenarios/`.
 
 ### Adding URI patterns, CVE fast-path rules & campaign notes
 - `Event` (`aof_watch/model.py`) carries optional `body: str = ""` (raw logged request body clipped to 4096 chars) and `headers: dict[str, str]` (normalised `{lowercased-name: first value}`, up to 64 headers × 1024 chars) populated by `aof_watch/ingest/parsers.py` (`nginx-json` / `envoy-json` presets default to `request_body` and `headers`; custom `fields` also accept both). These fields are detector-only (never copied raw into alert evidence or checkpoints): `patterns` and `campaign` consume `ev.body` via `match_patterns(ev.path, ev.query, ev.body)`, and `cve` consumes both `ev.body` (`body_regex`) and `ev.headers` (`header_regex`).
