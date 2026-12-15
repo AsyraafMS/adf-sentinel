@@ -17,6 +17,7 @@ This repository contains **AOF Watch**, a standard-library-only Python 3.11+ sec
 - Keep modules focused and **under 700 lines**.
 - All configuration defaults live centrally in `aof_watch/config.py` (`*_DEFAULTS` dicts). Never scatter fallback defaults across detectors or channels.
 - The read-only trends dashboard (`aof_watch/dashboard/`: `data.py`, `server.py`, `page.py`, `static/app.js`) binds loopback by default, enforces a strict `script-src 'self'` CSP, and must render all server-derived strings with `textContent` (never `innerHTML`).
+- Time-boxed allowlist suppression lives in `aof_watch/allowlist.py` (`[[allowlist]]` + `[engine] allowlist_enabled`) and runs in `Engine._handle_finding` before `Policy`, auditing matches to `decisions.jsonl` as `allowlisted: <name>` without consuming policy rate caps or dedupe groups.
 - Do **not** commit directly to `main`; always work on a feature branch (e.g. `feat/...`, `fix/...`).
 - Do **not** edit `LICENSE` without explicit maintainer approval.
 

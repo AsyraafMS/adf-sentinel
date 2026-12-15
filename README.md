@@ -24,6 +24,8 @@
    tool-fingerprint · signature · patterns · cve · recon · distributed
           automation · auth-abuse · campaign (inferred) · sensor-health
                                  ▼
+         Allowlist (optional, time-boxed suppression + audit)
+                                 ▼
             Policy Engine (notify-only, deterministic)
        min_severity · dedupe/update/reminder · hourly caps · KILL
                                  ▼
@@ -94,16 +96,17 @@ python3 -m aof_watch run -c examples/aof-watch.toml --once
 
 Configuration is TOML with `${ENV_VAR}` expansion (unresolved placeholders error only for enabled channels). Unknown keys at top level or inside any section fail validation.
 
-- **`[engine]`**: `state_dir` (`"./state"`), `eve_path` (`""`), `start_at` (`"end"` | `"begin"`), `poll_interval_s` (`0.5`), `status_every_s` (`15`), `heartbeat_s` (`0`), `allowed_lateness_s` (`5`), `resume` (`false`).
-- **`[policy]`**: `min_severity` (`"low"`), `dedupe_window_s` (`300`), `reminder_s` (`900`), `max_alerts_per_hour` (`60`), `max_critical_per_hour` (`30`), `kill_switch_file` (`"./KILL"`), `allowed_actions` (`["notify"]` — any other action is rejected).
+- **`[engine]`**: `state_dir` (`"./state"`), `eve_path` (`""`), `start_at` (`"end"` | `"begin"`), `poll_interval_s` (`0.5`), `status_every_s` (`15`), `heartbeat_s` (`0`), `allowed_lateness_s` (`5`), `resume` (`false`), `allowlist_enabled` (`true`).
+- **`[policy]`**: `min_severity` (`"low"`), `dedupe_window_s` (`300`), `reminder_s` (`900`), `max_alerts_per_hour` (`60`), `max_critical_per_hour` (`30`), `kill_switch_file` (`"./KILL"`), `allowed_actions` (`["notify"]` — any other action is rejected). Active `[[allowlist]]` entries are evaluated before policy so allowlisted findings are audited without consuming rate-cap budget or dedupe groups.
 - **`[detect]`**: `recon_window_s` (`60`), `recon_min_requests` (`60`), `recon_min_paths` (`40`), `distributed_window_s` (`300`), `distributed_min_sources` (`3`), `distributed_min_paths` (`5`), `automation_window_s` (`60`), `automation_min_requests` (`25`), `automation_static_extensions` (`[".css", ".js", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".woff", ".woff2", ".ttf", ".map", ".webp"]`), `auth_window_s` (`300`), `auth_min_failures` (`10`), `auth_min_usernames` (`5`), `auth_success_after_failures` (`5`), `auth_paths`, `auth_fail_statuses` (`[401, 403]`), `auth_success_statuses` (`[200]`), `campaign_window_s` (`900`), `campaign_gap_s` (`8`), `campaign_gap_min_s` (`4`), `campaign_min_episodes` (`3`), `campaign_min_attack_episodes` (`2`), `campaign_min_tools` (`2`), `campaign_single_tool_min_episodes` (`5`), `campaign_adaptive_gap` (`true`), `campaign_min_stages` (`2`), `campaign_min_confidence` (`0.65`), `campaign_stage_enum_paths` (`10`), `campaign_enum_4xx_ratio` (`0.5`), `cve_rules_dir` (`""`), `cve_kev_path` (`""`).
 - **`[sensor]`**: `trusted_proxies` (CIDR list for X-Forwarded-For rightmost-untrusted resolution), optional `heartbeat_s` alias.
 - **`[brandwatch]`**: `domains` (`[]`, protected lowercase hostnames with 2+ labels), `keywords` (`["login", "secure", "verify", "support", "account", "update", "signin"]`), `tlds` (`["com", "net", "org", "co", "io", "my", "xyz", "top", "info", "online", "site", "click"]`), `max_candidates` (`500`, `1..5000`), `state_file` (`""` → `state_dir/brandwatch.json`), `timeout_s` (`5`), `http_max_bytes` (`200000`). Omitting the section leaves brandwatch unconfigured.
 - **`[[asset]]`**: `name`, `ip`, `ports`, optional `tags` (list of short lowercase stack tags such as `["iis", "aspnet"]` used to scope CVE rules).
 - **`[[access_log]]`**: `name`, `path` (supports globs), `format` (`nginx-json` | `envoy-json` | `json`), `asset`, optional `fields = { … }` (dotted keys and `.0` list indices, including optional `body` and `headers`), optional `hosts = { "host[:port]" = "asset", "*.dom" = "asset" }`.
 - **`[[notify]]`**: `name`, `type` (`file` | `stdout` | `webhook` | `slack`), `enabled`, `min_severity` (`"medium"`), optional `categories`, `timeout_s` (`5`), `retries` (`3`), `backoff_s` (`1`), `path` (for `file`), `url` (`https://` for `webhook`/`slack`), `secret` (HMAC-SHA256 for `webhook`).
+- **`[[allowlist]]`**: time-boxed suppression entries with required unique `name` and `reason`, at least one selector (`cidr` list of IPs/CIDRs and/or `ua_regex`), and optional `asset`, `categories`, and ISO-8601 `expires_utc`.
 
-When `kill_switch_file` exists, `policy.outbound` becomes `false`: local channels (`file`, `stdout`) continue writing, while `webhook` and `slack` are skipped and logged to `decisions.jsonl`.
+When `kill_switch_file` exists, `policy.outbound` becomes `false`: local channels (`file`, `stdout`) continue writing, while `webhook` and `slack` are skipped and logged to `decisions.jsonl`. Active `[[allowlist]]` entries run ahead of the policy engine (see [Allowlist](#allowlist)) and write `decision: "suppress"` records with reason `"allowlisted: <name>"` directly to `decisions.jsonl`.
 
 ### What the access-log parser can read
 
@@ -178,8 +181,32 @@ Alert `id` is `sha256(key + "|" + first_utc)[:16]`, making replays deterministic
 - `python3 -m aof_watch eval [--scenarios DIR]` — run the labelled scenario corpus, print per-class precision/recall JSON, exit `1` on any regression.
 - `python3 -m aof_watch kev sync [-c CONFIG] [--out PATH] [--url URL]` — fetch CISA's Known Exploited Vulnerabilities (KEV) JSON feed (HTTPS-only, 20 s timeout, 5 MB cap) and write the compact local cache (`state_dir/kev.json` by default).
 - `python3 -m aof_watch cve list [-c CONFIG]` — print loaded CVE fast-path rules, effective KEV/severity status, and KEV cache coverage as JSON.
+- `python3 -m aof_watch allowlist list -c CONFIG` — print configured `[[allowlist]]` entries (including `expired` status and static `matches: 0`) as JSON.
 - `python3 -m aof_watch brandwatch -c CONFIG [--domains d1,d2] [--max-candidates N] [--no-notify] [--json] [--rescan-days N] [--timeout-s N]` — run one lookalike/phishing-domain scan for protected brand domains, diff against `brandwatch.json`, and alert via Policy/Outbox (`--no-notify` prints alert JSONL to stdout and summary JSON to stderr).
 - `python3 -m aof_watch dashboard -c CONFIG [--host 127.0.0.1] [--port 8787] [--alerts PATH ...]` — serve the read-only trends web dashboard over local alert, decision, and status files.
+
+## Allowlist
+
+Corporate DAST scanners, authorised pentest teams, and partner integrations look identical to offensive reconnaissance and exploitation probes. Time-boxed `[[allowlist]]` entries let you suppress delivery of matching findings **with an audit trail** rather than silently dropping them.
+
+```toml
+[engine]
+allowlist_enabled = true             # set false to disable all allowlisting without deleting entries
+
+[[allowlist]]
+name = "q4-pentest"                              # required, unique
+reason = "authorized Q4 pentest SEC-123"         # required
+cidr = ["10.20.0.0/16", "203.0.113.7"]           # optional IP/CIDR list matched against finding src/entity IP
+ua_regex = "(?i)(tenable|nessus|qualys|rapid7)"  # optional regex matched against evidence[].ua
+asset = "api"                                    # optional exact asset name
+categories = ["recon", "tool-fingerprint", "campaign"]  # optional category allowlist (default: any)
+expires_utc = "2026-12-31T00:00:00Z"             # optional ISO-8601 UTC expiry
+```
+
+- **Selector & AND semantics**: each entry requires `name`, `reason`, and at least one selector (`cidr` or `ua_regex`). When multiple fields are set (`cidr`, `ua_regex`, `asset`, `categories`), **all configured conditions must match** (logical AND). `cidr` parses the finding's `src` IP (falling back to `entity` when `src` is blank; unparseable IPs never match); `ua_regex` matches when at least one `evidence` item carries a non-empty `ua` matching the regex. Entries are evaluated in config order and never mutate finding or alert evidence.
+- **Expiry**: once the finding timestamp (`now`) is strictly past `expires_utc` (`now > expires_utc`), the entry is inactive and findings resume alerting normally. `check-config` (`allowlist` array) and `python3 -m aof_watch allowlist list -c CONFIG` audit every entry with an `expired` boolean.
+- **Audit trail & policy isolation**: allowlist matching runs in `Engine._handle_finding` **before** `Policy`. On a match, the finding is not delivered and is not passed to policy (so it never consumes hourly rate-cap budget or dedupe groups); instead AOF Watch appends a decision record to `state_dir/decisions.jsonl` with `"kind": "decision"`, `"decision": "suppress"`, and `"reason": "allowlisted: <name>"` (surfaced automatically by `score` and `dashboard`).
+- **Counters & kill toggle**: `state_dir/status.json` (and `replay` summaries) report `"allowlisted": N` and — whenever at least one `[[allowlist]]` entry is configured — `"allowlist": [{"name": …, "matches": …}]` (persisted across restarts in `checkpoint.json`). Set `[engine] allowlist_enabled = false` to temporarily disable all allowlisting without removing entries.
 
 ## CVE fast path
 
@@ -348,6 +375,10 @@ python3 -m aof_watch dashboard -c examples/aof-watch.toml --port 0 --alerts ./ar
 - **Read-only & loopback by default**: binds `127.0.0.1:8787` by default and rejects non-`GET`/`HEAD` requests with `405`. Binding to a non-loopback `--host` prints a stderr warning because alert and telemetry data is sensitive; keep the server on loopback (or behind an authenticated reverse proxy / SSH tunnel).
 - **Resilient per-request reads**: files are read on demand (up to the last 50,000 lines per file), tolerating missing files, empty files, malformed JSON lines, and unknown alert schemas without returning `500`.
 - **Strict CSP & XSS defence**: `/` serves `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'` and `X-Content-Type-Options: nosniff`; all attacker-controlled alert strings are sanitised/redacted server-side and inserted exclusively via `textContent` on the client.
+
+## What's new in v0.9
+
+- **Time-boxed allowlist / suppression (`[[allowlist]]`, `[engine] allowlist_enabled`)**: suppress findings from authorised scanners, pentest teams, and partner integrations by CIDR, evidence User-Agent regex, asset, and category (AND semantics) with optional ISO-8601 `expires_utc`, auditing every suppression to `decisions.jsonl` as `allowlisted: <name>` without consuming policy rate caps or dedupe groups, and tracking per-entry match counts in `status.json` and `replay` summaries (plus `aof_watch allowlist list -c CONFIG`).
 
 ## What's new in v0.8
 
