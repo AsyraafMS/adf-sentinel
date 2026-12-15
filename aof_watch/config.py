@@ -15,6 +15,8 @@ import tomllib
 from dataclasses import dataclass, field
 from typing import Any
 
+from aof_watch.detectors.cve import CveRuleError, load_cve_rules, validate_tags
+from aof_watch.kev import load_kev_cache, resolve_kev_path
 from aof_watch.model import SEVERITIES, is_severity
 
 
@@ -68,12 +70,14 @@ DETECT_DEFAULTS: dict[str, Any] = {
     "campaign_min_confidence": 0.65,
     "campaign_stage_enum_paths": 10,
     "campaign_enum_4xx_ratio": 0.5,
+    "cve_rules_dir": "",
+    "cve_kev_path": "",
 }
 SENSOR_DEFAULTS: dict[str, Any] = {
     "trusted_proxies": [],
     "heartbeat_s": None,  # alias of engine.heartbeat_s; wins when set
 }
-ASSET_DEFAULTS: dict[str, Any] = {"name": None, "ip": "", "ports": []}
+ASSET_DEFAULTS: dict[str, Any] = {"name": None, "ip": "", "ports": [], "tags": []}
 ACCESS_LOG_DEFAULTS: dict[str, Any] = {
     "name": None, "path": None, "format": "nginx-json", "asset": "", "fields": {}, "hosts": {},
 }
@@ -97,6 +101,7 @@ class AssetCfg:
     name: str
     ip: str = ""
     ports: list[int] = field(default_factory=list)
+    tags: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -143,6 +148,7 @@ class Config:
     source_path: str = ""
     placeholders_resolved: list[str] = field(default_factory=list)
     placeholders_unresolved: list[str] = field(default_factory=list)
+    cve_rules: list[Any] | None = None
 
     def asset(self, name: str) -> AssetCfg | None:
         for a in self.assets:
@@ -333,6 +339,13 @@ def config_from_dict(raw: dict[str, Any], base_dir: str = ".", source_path: str 
     for k in ("campaign_min_confidence", "campaign_enum_4xx_ratio"):
         if not 0.0 <= detect[k] <= 1.0:
             errors.append(f"detect.{k}: must be in 0.0..1.0")
+    for k in ("cve_rules_dir", "cve_kev_path"):
+        detect[k] = _resolve_path(base_dir, detect[k])
+    cve_rules: list[Any] = []
+    try:
+        cve_rules = load_cve_rules(detect["cve_rules_dir"])
+    except CveRuleError as exc:
+        errors.extend(exc.errors)
 
     proxies = []
     for cidr in sensor["trusted_proxies"]:
@@ -354,9 +367,10 @@ def config_from_dict(raw: dict[str, Any], base_dir: str = ".", source_path: str 
             except ValueError:
                 errors.append(f"asset[{i}].ip: invalid IP {s['ip']!r}")
         ports = _int_list(f"asset[{i}].ports", s["ports"], errors, 1, 65535)
+        tags = validate_tags(f"asset[{i}].tags", s["tags"], errors)
         if any(x.name == s["name"] for x in assets):
             errors.append(f"asset[{i}]: duplicate name {s['name']!r}")
-        assets.append(AssetCfg(name=s["name"], ip=s["ip"], ports=ports))
+        assets.append(AssetCfg(name=s["name"], ip=s["ip"], ports=ports, tags=tags))
     asset_names = {a.name for a in assets}
 
     logs: list[AccessLogCfg] = []
@@ -425,7 +439,8 @@ def config_from_dict(raw: dict[str, Any], base_dir: str = ".", source_path: str 
         raise ConfigError(errors)
     return Config(engine=engine, policy=policy, detect=detect, sensor=sensor, assets=assets,
                   access_logs=logs, notify=channels, base_dir=base_dir, source_path=source_path,
-                  placeholders_resolved=resolved, placeholders_unresolved=unresolved)
+                  placeholders_resolved=resolved, placeholders_unresolved=unresolved,
+                  cve_rules=cve_rules)
 
 
 def load_config(path: str) -> Config:
@@ -465,6 +480,12 @@ def summary(cfg: Config) -> dict[str, Any]:
         if c.unresolved:
             d["unresolved"] = c.unresolved
         return d
+    kev = load_kev_cache(resolve_kev_path(cfg.detect.get("cve_kev_path", ""), cfg.state_dir))
+    cve_count = (
+        len(cfg.cve_rules)
+        if cfg.cve_rules is not None
+        else len(load_cve_rules(cfg.detect.get("cve_rules_dir", "")))
+    )
     return {
         "ok": True,
         "config": cfg.source_path,
@@ -472,7 +493,7 @@ def summary(cfg: Config) -> dict[str, Any]:
         "policy": cfg.policy,
         "detect": cfg.detect,
         "sensor": cfg.sensor,
-        "assets": [{"name": a.name, "ip": a.ip, "ports": a.ports} for a in cfg.assets],
+        "assets": [{"name": a.name, "ip": a.ip, "ports": a.ports, "tags": a.tags} for a in cfg.assets],
         "access_logs": [{"name": a.name, "path": a.path, "format": a.format, "asset": a.asset,
                          "hosts": a.hosts, "fields": a.fields} for a in cfg.access_logs],
         "channels": [chan(c) for c in cfg.notify],
@@ -480,4 +501,6 @@ def summary(cfg: Config) -> dict[str, Any]:
             "resolved": sorted({p.split(":", 1)[1] for p in cfg.placeholders_resolved}),
             "unresolved": sorted({p.split(":", 1)[1] for p in cfg.placeholders_unresolved}),
         },
+        "cve_rules": cve_count,
+        "kev_loaded": kev.loaded,
     }

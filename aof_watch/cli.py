@@ -10,12 +10,14 @@ import time
 from typing import Any, Sequence
 
 from aof_watch import __version__
-from aof_watch.config import Config, ConfigError, load_config, summary as config_summary
+from aof_watch.config import ENGINE_DEFAULTS, Config, ConfigError, load_config, summary as config_summary
 from aof_watch.dashboard.server import run_server
+from aof_watch.detectors.cve import CveRuleError, load_cve_rules
 from aof_watch.engine import run_live
 from aof_watch.evaluation.metrics import evaluate_scenarios
 from aof_watch.evaluation.replay import replay_files
 from aof_watch.evaluation.score import score_window
+from aof_watch.kev import DEFAULT_KEV_URL, KevError, load_kev_cache, resolve_kev_path, sync_kev
 from aof_watch.model import Finding, build_alert
 from aof_watch.notify.channels import Outbox, build_channels
 from aof_watch.policy import DecisionLog, Policy
@@ -164,6 +166,79 @@ def _cmd_dashboard(args: argparse.Namespace) -> int:
         return 1
 
 
+def _cmd_kev_sync(args: argparse.Namespace) -> int:
+    out_path = args.out
+    if not out_path:
+        if args.config:
+            cfg = _load_or_exit(args.config)
+            if cfg is None:
+                return 2
+            out_path = resolve_kev_path(cfg.detect.get("cve_kev_path", ""), cfg.state_dir)
+        else:
+            out_path = os.path.join(ENGINE_DEFAULTS["state_dir"], "kev.json")
+    try:
+        cache = sync_kev(out_path, url=args.url)
+    except KevError as exc:
+        _print_json({"ok": False, "error": str(exc)}, stream=sys.stderr)
+        return 1
+    _print_json({
+        "ok": True,
+        "out": os.path.abspath(out_path),
+        "url": args.url,
+        "fetched_utc": cache["fetched_utc"],
+        "count": cache["count"],
+    })
+    return 0
+
+
+def _cmd_cve_list(args: argparse.Namespace) -> int:
+    if args.config:
+        cfg = _load_or_exit(args.config)
+        if cfg is None:
+            return 2
+        rules = (
+            list(cfg.cve_rules)
+            if cfg.cve_rules is not None
+            else load_cve_rules(cfg.detect.get("cve_rules_dir", ""))
+        )
+        kev_path = resolve_kev_path(cfg.detect.get("cve_kev_path", ""), cfg.state_dir)
+    else:
+        try:
+            rules = load_cve_rules()
+        except CveRuleError as exc:
+            _print_json({"ok": False, "errors": exc.errors}, stream=sys.stderr)
+            return 2
+        kev_path = resolve_kev_path("", ENGINE_DEFAULTS["state_dir"])
+
+    kev = load_kev_cache(kev_path)
+    rule_ids_upper = {r.id.upper() for r in rules}
+    rows = [
+        {
+            "id": r.id,
+            "name": r.name,
+            "published": r.published,
+            "stacks": list(r.stacks),
+            "methods": list(r.methods),
+            "kev": r.effective_kev(kev),
+            "severity": r.effective_severity(kev),
+            "source": r.source,
+            "success": r.success.to_dict() if r.success is not None else None,
+        }
+        for r in rules
+    ]
+    _print_json({
+        "ok": True,
+        "kev_loaded": kev.loaded,
+        "kev_count": kev.count,
+        "kev_path": kev.path,
+        "kev_covered_count": len(kev.ids & rule_ids_upper) if kev.loaded else 0,
+        "kev_not_covered_count": len(kev.ids - rule_ids_upper) if kev.loaded else 0,
+        "rules_count": len(rows),
+        "rules": rows,
+    })
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="aof_watch",
@@ -214,6 +289,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_dash.add_argument("--alerts", action="extend", nargs="+", default=[], metavar="PATH",
                         help="Extra alert JSONL file(s) to include alongside configured file channels (repeatable).")
     p_dash.set_defaults(func=_cmd_dashboard)
+
+    p_kev = sub.add_parser("kev", help="Manage the offline CISA KEV cache.")
+    kev_sub = p_kev.add_subparsers(dest="kev_command", required=True)
+    p_kev_sync = kev_sub.add_parser("sync", help="Fetch CISA's KEV JSON feed into the local cache.")
+    p_kev_sync.add_argument("-c", "--config", default=None,
+                            help="Optional TOML config (defaults --out to state_dir/kev.json).")
+    p_kev_sync.add_argument("--out", default=None,
+                            help="Output path for kev.json (default: state_dir/kev.json).")
+    p_kev_sync.add_argument("--url", default=DEFAULT_KEV_URL,
+                            help="HTTPS URL of the KEV JSON feed (default: CISA KEV catalog).")
+    p_kev_sync.set_defaults(func=_cmd_kev_sync)
+
+    p_cve = sub.add_parser("cve", help="Inspect loaded CVE fast-path rules and KEV coverage.")
+    cve_sub = p_cve.add_subparsers(dest="cve_command", required=True)
+    p_cve_list = cve_sub.add_parser("list", help="Print loaded CVE rules and KEV cache status as JSON.")
+    p_cve_list.add_argument("-c", "--config", default=None,
+                            help="Optional path to TOML configuration file.")
+    p_cve_list.set_defaults(func=_cmd_cve_list)
 
     return parser
 

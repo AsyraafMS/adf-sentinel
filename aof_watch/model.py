@@ -175,9 +175,10 @@ class Event:
     peer: str = ""
     entity: str = ""
     input: str = ""
-    # Annotations filled in by the engine before detectors run.
+    # Annotations filled in by the engine before detectors run (or by earlier detectors).
     tool: str = ""
     tool_class: str = ""
+    cve: str = ""
 
     kind = "http"
 

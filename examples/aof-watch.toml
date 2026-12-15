@@ -46,6 +46,8 @@ campaign_min_stages = 2
 campaign_min_confidence = 0.65
 campaign_stage_enum_paths = 10
 campaign_enum_4xx_ratio = 0.5
+cve_rules_dir = ""
+cve_kev_path = ""
 
 [sensor]
 trusted_proxies = []
@@ -54,6 +56,7 @@ trusted_proxies = []
 name = "demo-app"
 ip = "127.0.0.1"
 ports = [8088]
+tags = [] # optional lowercase stack tags, e.g. ["iis", "aspnet"]
 
 [[access_log]]
 name = "ingress"
