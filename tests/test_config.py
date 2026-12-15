@@ -244,6 +244,37 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(cfg.access_logs[0].fields["body"], "request.body")
         self.assertEqual(cfg.access_logs[0].fields["headers"], "request.headers")
 
+    def test_distributed_and_automation_config_defaults_and_validation(self) -> None:
+        cfg = config_from_dict({})
+        self.assertEqual(cfg.detect["distributed_window_s"], 300.0)
+        self.assertEqual(cfg.detect["distributed_min_sources"], 3)
+        self.assertEqual(cfg.detect["distributed_min_paths"], 5)
+        self.assertEqual(cfg.detect["automation_window_s"], 60.0)
+        self.assertEqual(cfg.detect["automation_min_requests"], 25)
+        self.assertEqual(len(cfg.detect["automation_static_extensions"]), 13)
+
+        with self.assertRaises(ConfigError) as ctx:
+            config_from_dict({
+                "detect": {
+                    "distributed_window_s": 0,
+                    "distributed_min_sources": 1,
+                    "distributed_min_paths": 0,
+                    "automation_window_s": 0,
+                    "automation_min_requests": 0,
+                    "automation_static_extensions": ["js"],
+                }
+            })
+        joined = " ".join(ctx.exception.errors)
+        for key in (
+            "distributed_window_s",
+            "distributed_min_sources",
+            "distributed_min_paths",
+            "automation_window_s",
+            "automation_min_requests",
+            "automation_static_extensions",
+        ):
+            self.assertIn(key, joined)
+
 
 if __name__ == "__main__":
     unittest.main()

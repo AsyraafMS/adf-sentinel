@@ -1,0 +1,15 @@
+{
+  "description": "Three browser-UA IPs sweeping distinct missing paths against the same asset within a minute: distributed recon (medium) expected, no campaign or single-source recon.",
+  "expected": [
+    {
+      "category": "recon",
+      "severity": "medium"
+    }
+  ],
+  "forbidden": [
+    "campaign",
+    "tool-fingerprint",
+    "automation",
+    "attack-attempt"
+  ]
+}
