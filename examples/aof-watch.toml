@@ -52,6 +52,17 @@ cve_kev_path = ""
 [sensor]
 trusted_proxies = []
 
+[brandwatch]
+# Protected brand domains to monitor via `python3 -m aof_watch brandwatch -c ...`.
+# Leave empty when unused (or override per run with `--domains example.com`).
+domains = []
+keywords = ["login", "secure", "verify", "support", "account", "update", "signin"]
+tlds = ["com", "net", "org", "co", "io", "my", "xyz", "top", "info", "online", "site", "click"]
+max_candidates = 500
+state_file = ""
+timeout_s = 5
+http_max_bytes = 200000
+
 [[asset]]
 name = "demo-app"
 ip = "127.0.0.1"
