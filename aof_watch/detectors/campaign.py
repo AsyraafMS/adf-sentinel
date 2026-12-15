@@ -32,7 +32,7 @@ Stages
     * ``auth`` — episode contains an auth-path interaction (a failed auth response, or a
       ``POST`` to an auth path); plain ``GET``/``HEAD`` page fetches returning 200/404 do not
       trigger this stage;
-    * ``probe:<class>`` — episode contains a URI-pattern hit of that class
+    * ``probe:<class>`` — episode contains a URI/body pattern hit of that class
       (``probe:traversal``, ``probe:sensitive-file``, ``probe:null-byte``, ``probe:sqli``,
       ``probe:cmd-injection``, ``probe:xss``, ``probe:ssti-jndi``);
     * ``probe:cve`` — episode contains an HTTP request matching a CVE fast-path rule
@@ -353,7 +353,7 @@ class CampaignDetector(Detector):
                 level = max(level, ATTACK)
             elif ev.method.upper() == "POST":
                 stages.append("auth")
-        hits = match_patterns(ev.path, ev.query)
+        hits = match_patterns(ev.path, ev.query, ev.body)
         if hits:
             for cls, _name in hits:
                 stages.append(f"probe:{cls}")

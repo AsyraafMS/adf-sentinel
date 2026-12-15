@@ -39,6 +39,7 @@ PRESETS: dict[str, dict[str, list[str]]] = {
         "user": ["remote_user", "user"],
         "location": ["sent_http_location", "upstream_http_location"],
         "body": ["request_body"],
+        "headers": ["headers"],
         "request": ["request"],
     },
     "envoy-json": {
@@ -54,6 +55,7 @@ PRESETS: dict[str, dict[str, list[str]]] = {
         "user": ["user"],
         "location": ["location", "resp_location"],
         "body": ["request_body"],
+        "headers": ["headers"],
     },
     "json": {},
 }
@@ -62,8 +64,13 @@ USER_KEYS = ("username", "user", "login", "email", "user_name", "uname", "userid
 _HEX_ESCAPE_RE = re.compile(r"\\x([0-9A-Fa-f]{2})")
 _REQUEST_LINE_RE = re.compile(r"^([A-Z]{1,16})\s+(\S+)(?:\s+HTTP/[\d.]+)?$")
 _CATEGORY_RE = re.compile(r"[^a-z0-9\-]")
+_HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9!#$%&'*+\-.^_`|~]{1,128}$")
 CATEGORY_SEVERITY = {"attack-attempt": "medium", "vuln-confirmed": "high", "exploit-success": "critical"}
 MAX_FIELD = 4096
+MAX_BODY = 4096
+MAX_HEADERS = 64
+MAX_HEADER_NAME = 128
+MAX_HEADER_VALUE = 1024
 
 
 def _loads(line: str) -> dict[str, Any]:
@@ -121,6 +128,59 @@ def _int(value: Any) -> int:
         return int(float(str(value).strip()))
     except (TypeError, ValueError, OverflowError):
         return 0
+
+
+def _body(value: Any) -> str:
+    """Normalise a logged request body string: store as-is, clipped to ``MAX_BODY``."""
+    if not isinstance(value, str) or value == "-":
+        return ""
+    return value[:MAX_BODY]
+
+
+def _header_scalar(value: Any) -> str | None:
+    if isinstance(value, str):
+        return value.strip()[:MAX_HEADER_VALUE]
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return str(value)[:MAX_HEADER_VALUE]
+    return None
+
+
+def _parse_headers(raw: Any) -> dict[str, str]:
+    """Normalise a JSON header object or ``Name: value`` text block to ``{lower: first}``."""
+    out: dict[str, str] = {}
+    if isinstance(raw, dict):
+        for k, v in raw.items():
+            if len(out) >= MAX_HEADERS:
+                break
+            if not isinstance(k, str):
+                continue
+            name = k.strip().lower()
+            if not name or len(name) > MAX_HEADER_NAME or name in out:
+                continue
+            if isinstance(v, list):
+                if not v:
+                    continue
+                val = _header_scalar(v[0])
+            else:
+                val = _header_scalar(v)
+            if val is None:
+                continue
+            out[name] = val
+        return out
+    if isinstance(raw, str):
+        for line in raw.splitlines():
+            if len(out) >= MAX_HEADERS:
+                break
+            stripped = line.strip()
+            if not stripped or ":" not in stripped:
+                continue
+            raw_name, _, raw_val = stripped.partition(":")
+            name = raw_name.strip().lower()
+            if not name or not _HEADER_NAME_RE.match(name) or name in out:
+                continue
+            out[name] = raw_val.strip()[:MAX_HEADER_VALUE]
+        return out
+    return out
 
 
 def username_from_body(body: Any) -> str:
@@ -200,15 +260,18 @@ class AccessLogParser:
             query = _str(self._field(obj, "query"))
         host = _str(self._field(obj, "host"))
         src = self.proxies.client_ip(peer, _str(self._field(obj, "xff")))
+        raw_body = self._field(obj, "body")
         user = _str(self._field(obj, "user"))
         if not user:
-            user = username_from_body(self._field(obj, "body"))
+            user = username_from_body(raw_body)
+        body = _body(raw_body)
+        headers = _parse_headers(self._field(obj, "headers"))
         return Event(
             ts=ts, asset=self.assets.resolve(host), src=src, method=method[:16], path=path,
             query=query, status=_int(self._field(obj, "status")), ua=_str(self._field(obj, "ua")),
             bytes=max(0, _int(self._field(obj, "bytes"))), host=host, user=user,
             location=_str(self._field(obj, "location")), peer=normalise_ip(peer),
-            entity=entity_key(src), input=self.name)
+            entity=entity_key(src), input=self.name, body=body, headers=headers)
 
 
 def load_signature_map() -> dict[int, dict[str, str]]:

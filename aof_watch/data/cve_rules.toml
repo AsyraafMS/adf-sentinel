@@ -6,8 +6,14 @@
 # bundled rule (same ``id``) or add new rules without waiting for a release,
 # drop ``*.toml`` files into ``[detect] cve_rules_dir``.
 #
-# Matching runs case-insensitively (re.search) against the raw request target
-# (``path`` or ``path?query``) and 1–2 percent-decoded passes.
+# Each ``[[cve]]`` rule must specify at least one of:
+#   pattern      — case-insensitive regex (re.search) against the raw request
+#                  target (``path`` or ``path?query``) and 1–2 percent-decoded passes
+#   body_regex   — optional case-insensitive regex (re.search) against the logged
+#                  request body (``ev.body``, when captured by the access log)
+#   header_regex — optional case-insensitive regex (re.search) against each logged
+#                  request header formatted as ``name: value`` (``ev.headers``)
+# A rule matches when any of its configured regexes matches.
 
 # Example rule (tune for your ASP.NET paths): CVE-2026-142748 ("NemesIIS")
 # Public advisory describes ASP.NET RCE triggered via crafted encoded quote or
@@ -61,9 +67,9 @@ success = { statuses = [200], min_bytes = 200, window_s = 60 }
 # php2shell requires header/cookie-level telemetry (for example Suricata HTTP
 # inspection or reverse-proxy header/cookie logging) rather than URI regexes.
 #
-# If you have a site-specific URI IOC or canary endpoint to watch in access
-# logs, copy this template into a ``.toml`` file under ``cve_rules_dir`` and
-# supply a concrete ``pattern``:
+# If you have a site-specific URI IOC, canary endpoint, or reverse-proxy header
+# log to watch, copy this template into a ``.toml`` file under ``cve_rules_dir``
+# and supply a concrete ``pattern``, ``body_regex``, and/or ``header_regex``:
 #
 # [[cve]]
 # id = "CVE-2026-109618"
@@ -74,3 +80,5 @@ success = { statuses = [200], min_bytes = 200, window_s = 60 }
 # source = "https://nvd.nist.gov/vuln/detail/CVE-2026-109618"
 # methods = ["GET", "POST"]
 # pattern = '''<insert site-specific URI regex>'''
+# # body_regex = '''<optional request-body regex>'''
+# # header_regex = '''<optional "name: value" header regex>'''

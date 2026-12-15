@@ -1,8 +1,9 @@
-"""URI attack-pattern detector (traversal, sensitive files, SQLi, cmd injection, XSS, SSTI/JNDI, null byte).
+"""Request attack-pattern detector (traversal, sensitive files, SQLi, cmd injection, XSS, SSTI/JNDI, null byte).
 
-Patterns live in ``aof_watch/data/uri_patterns.toml``. Request paths and query strings are
-percent-decoded up to two passes before matching (so single- and double-encoded evasion
-attempts are caught), while alert evidence always keeps the raw (redacted) request URI.
+Patterns live in ``aof_watch/data/uri_patterns.toml``. Request paths, query strings, and
+(when logged) request bodies are percent-decoded up to two passes before matching (so single-
+and double-encoded evasion attempts are caught), while alert evidence always keeps the raw
+(redacted) request URI.
 
 :func:`match_patterns` is exposed as a pure helper so :mod:`aof_watch.detectors.campaign`
 reuses the exact same matching without duplicating regexes.
@@ -33,34 +34,26 @@ PATTERN_CLASSES: tuple[str, ...] = (
 MAX_PROBE = 4096
 
 
-def _decode_variants(path: str, query: str) -> list[str]:
-    """Build deduplicated candidate strings across raw, 1-pass, and 2-pass percent-decoding.
+def _decode_part(text: str, *, plus: bool = False) -> list[str]:
+    """Build deduplicated candidate strings across 2-pass, 1-pass, and raw percent-decoding.
 
     The most-decoded form comes first so decoded patterns (e.g. ``../``) match preferentially,
     while earlier forms remain available for encoding-only markers such as bare ``%2e%2e``.
     """
-    p0 = (path or "")[:MAX_PROBE]
-    q0 = (query or "")[:MAX_PROBE]
-    if not q0 and "?" in p0:
-        p0, _, q0 = p0.partition("?")
-
-    p1 = unquote(p0)
-    q1 = unquote_plus(q0) if q0 else ""
-    p2 = unquote(p1) if p1 != p0 else p1
-    q2 = unquote(q1) if q1 and ("%" in q1) else q1
-
-    def _join(p: str, q: str) -> str:
-        return f"{p}?{q}" if q else p
-
+    t0 = (text or "")[:MAX_PROBE]
+    if not t0:
+        return []
+    t1 = unquote_plus(t0) if plus else unquote(t0)
+    t2 = unquote(t1) if "%" in t1 else t1
     out: list[str] = []
-    for candidate in (_join(p2, q2), _join(p1, q1), _join(p0, q0)):
+    for candidate in (t2, t1, t0):
         if candidate and candidate not in out:
             out.append(candidate[:MAX_PROBE])
     return out
 
 
 class PatternTable:
-    """Compiled URI pattern table with bounded LRU memoisation."""
+    """Compiled URI/body pattern table with bounded LRU memoisation."""
 
     def __init__(self, entries: list[dict[str, Any]] | None = None, cache_size: int = 8192):
         if entries is None:
@@ -73,36 +66,56 @@ class PatternTable:
             name = str(entry["name"])
             rx = re.compile(str(entry["pattern"]), re.IGNORECASE)
             self.entries.append((cls, name, rx))
-        self._cache: OrderedDict[tuple[str, str], tuple[tuple[str, str], ...]] = OrderedDict()
+        self._cache: OrderedDict[tuple[str, str, str], tuple[tuple[str, str, str], ...]] = OrderedDict()
         self._cache_size = cache_size
 
-    def match(self, path: str, query: str = "") -> list[tuple[str, str]]:
-        """Return ``[(class, pattern_name), ...]`` — at most one match per pattern class."""
+    def match_with_source(self, path: str, query: str = "", body: str = "") -> list[tuple[str, str, str]]:
+        """Return ``[(class, pattern_name, source), ...]`` — at most one match per pattern class.
+
+        ``source`` is ``"path"``, ``"query"``, or ``"body"``.
+        """
         p = path if isinstance(path, str) else ""
         q = query if isinstance(query, str) else ""
-        if not p and not q:
+        b = body if isinstance(body, str) else ""
+        if not q and "?" in p:
+            p, _, q = p.partition("?")
+        if not p and not q and not b:
             return []
-        cache_key = (p[:MAX_PROBE], q[:MAX_PROBE])
+        cache_key = (p[:MAX_PROBE], q[:MAX_PROBE], b[:MAX_PROBE])
         cached = self._cache.get(cache_key)
         if cached is not None:
             self._cache.move_to_end(cache_key)
             return list(cached)
 
-        variants = _decode_variants(p, q)
-        hits: list[tuple[str, str]] = []
+        sources: list[tuple[str, list[str]]] = []
+        if p:
+            sources.append(("path", _decode_part(p, plus=False)))
+        if q:
+            sources.append(("query", _decode_part(q, plus=True)))
+        if b:
+            sources.append(("body", _decode_part(b, plus=True)))
+
+        hits: list[tuple[str, str, str]] = []
         seen_classes: set[str] = set()
-        for cls, name, rx in self.entries:
-            if cls in seen_classes:
+        for src_name, variants in sources:
+            if not variants:
                 continue
-            if any(rx.search(text) for text in variants):
-                seen_classes.add(cls)
-                hits.append((cls, name))
+            for cls, name, rx in self.entries:
+                if cls in seen_classes:
+                    continue
+                if any(rx.search(text) for text in variants):
+                    seen_classes.add(cls)
+                    hits.append((cls, name, src_name))
 
         result = tuple(hits)
         self._cache[cache_key] = result
         if len(self._cache) > self._cache_size:
             self._cache.popitem(last=False)
         return list(result)
+
+    def match(self, path: str, query: str = "", body: str = "") -> list[tuple[str, str]]:
+        """Return ``[(class, pattern_name), ...]`` — at most one match per pattern class."""
+        return [(cls, name) for cls, name, _src in self.match_with_source(path, query, body)]
 
 
 _DEFAULT_TABLE: PatternTable | None = None
@@ -116,14 +129,14 @@ def default_table() -> PatternTable:
     return _DEFAULT_TABLE
 
 
-def match_patterns(path: str, query: str = "") -> list[tuple[str, str]]:
-    """Pure helper: return ``[(class, pattern_name), ...]`` for an HTTP path and query."""
-    return default_table().match(path, query)
+def match_patterns(path: str, query: str = "", body: str = "") -> list[tuple[str, str]]:
+    """Pure helper: return ``[(class, pattern_name), ...]`` for an HTTP path, query, and body."""
+    return default_table().match(path, query, body)
 
 
 @register
 class PatternsDetector(Detector):
-    """``patterns``: URI attack-pattern hits -> ``attack-attempt`` (medium, measured)."""
+    """``patterns``: URI/body attack-pattern hits -> ``attack-attempt`` (medium, measured)."""
 
     name = "patterns"
     REEMIT_S = 30.0
@@ -136,7 +149,7 @@ class PatternsDetector(Detector):
     def observe(self, ev: AnyEvent) -> list[Finding]:
         if not isinstance(ev, Event):
             return []
-        hits = self.table.match(ev.path, ev.query)
+        hits = self.table.match_with_source(ev.path, ev.query, ev.body)
         if not hits:
             return []
         findings: list[Finding] = []
@@ -144,10 +157,18 @@ class PatternsDetector(Detector):
         safe_path = redact(ev.uri)
         rec = list(RECOMMENDED["attack-attempt"])
         rank = sev_rank("medium")
-        for cls, name in hits:
+        for cls, name, source in hits:
             key = f"pattern|{ev.asset}|{ev.entity}|{cls}"
             if not self.cool.allow(key, ev.ts, rank):
                 continue
+            features: dict[str, Any] = {
+                "class": cls,
+                "pattern": name,
+                "path": safe_path,
+                "source": source,
+            }
+            if source == "body":
+                features["body_match"] = True
             findings.append(Finding(
                 category="attack-attempt",
                 severity="medium",
@@ -162,7 +183,7 @@ class PatternsDetector(Detector):
                 entity=ev.entity,
                 detections=[{"rule": f"aofw:pattern:{cls}", "msg": name, "count": 1}],
                 evidence=[ev_item],
-                features={"class": cls, "pattern": name, "path": safe_path},
+                features=features,
                 recommended=rec,
             ))
         return findings
