@@ -66,11 +66,11 @@ python3 -m aof_watch run -c examples/aof-watch.toml --once
 | `auth-guessing` | `medium` | `measured` | `≥ auth_min_failures` (10) failed auth responses (401/403 or 3xx bouncing back to `auth_paths`) within `auth_window_s` (300 s). |
 | `auth-spray` | `medium` | `measured` | `≥ auth_min_usernames` (5) distinct failing usernames (from request body or `user` field) within `auth_window_s` (300 s). |
 | `auth-success-after-failures` | `high` | `measured` | A state-changing success (`POST` etc. returning `auth_success_statuses`) after `≥ auth_success_after_failures` (5) prior failures from the same entity. |
-| `attack-attempt` (URI patterns) | `medium` | `measured` | Access-log request path/query (percent-decoded up to 2 passes) matches a rule in `aof_watch/data/uri_patterns.toml` (`traversal`, `sensitive-file`, `null-byte`, `sqli`, `cmd-injection`, `xss`, `ssti-jndi`). Emits at most once per `(asset, entity, class)` every 30 s; evidence retains the raw redacted URI. |
-| `attack-attempt` (CVE fast path) | `rule.severity`, or `high` (KEV) / `medium` | `measured` | Access-log request target (`path` or `path?query`, raw plus 1–2 percent-decoded passes) matches a `[[cve]]` rule in `aof_watch/data/cve_rules.toml` or `detect.cve_rules_dir` (filtered by optional `methods` and asset `tags`). Emits at most once per `(asset, entity, cve)` every 30 s and annotates `ev.cve` for `campaign`. |
+| `attack-attempt` (URI patterns) | `medium` | `measured` | Access-log request path, query, and (when logged) request body (percent-decoded up to 2 passes) match a rule in `aof_watch/data/uri_patterns.toml` (`traversal`, `sensitive-file`, `null-byte`, `sqli`, `cmd-injection`, `xss`, `ssti-jndi`). Emits at most once per `(asset, entity, class)` every 30 s; `features.source` records `path`, `query`, or `body` (`body_match: true` on body hits) and evidence retains only the raw redacted URI. |
+| `attack-attempt` (CVE fast path) | `rule.severity`, or `high` (KEV) / `medium` | `measured` | Access-log request target (`pattern`, raw + 1–2 percent-decoded passes), logged request body (`body_regex`), and/or logged headers formatted as `name: value` (`header_regex`) match a `[[cve]]` rule in `aof_watch/data/cve_rules.toml` or `detect.cve_rules_dir` (filtered by optional `methods` and asset `tags`). Emits at most once per `(asset, entity, cve)` every 30 s (`features.matched`: `uri` / `body` / `header`) and annotates `ev.cve` for `campaign`. |
 | `vuln-confirmed` (CVE corroboration) | `high` | `inferred` | Heuristic follow-up corroboration for a CVE rule defining `success`: within `success.window_s` (default 60 s), a matching or path-related request from the same `(asset, entity)` returns a status in `success.statuses` and (when set) `bytes >= success.min_bytes`. |
 | `attack-attempt` / `vuln-confirmed` / `exploit-success` | `medium` / `high` / `critical` | `measured` | Suricata `alert` records mapped via rule metadata (`aofw_category` / `aofw_severity`, or the `adf_category` / `adf_severity` keys used by ADF rule packs) or fallback `aof_watch/data/suricata_map.toml`. |
-| `campaign` | `high` (multi-tool) / `medium` (single-tool) / `critical` (+ exploit-success) | `inferred` | Episodic burst-and-pause agent rhythm gated on stage progression (`≥ campaign_min_stages` of `enum` / `auth` / `probe:<class>` / `probe:cve` / `probe:signature` / `impact`), machine-like think pauses (`think_time_pauses ≥ 0.5`), and calibrated confidence (`≥ campaign_min_confidence`, incorporating response-conditioned `adaptation` across episodes). `enum` requires `≥ campaign_stage_enum_paths` (10) distinct paths and `≥ campaign_enum_4xx_ratio` (`0.5`) 4xx responses. Multi-tool: `≥ 3` episodes, `≥ 2` attack episodes, `≥ 2` tools (excluding `empty-ua`). Single-tool: `≥ 5` episodes, `≥ 3` attack episodes. Attack signals include offensive UAs, Suricata alerts, URI-pattern hits, CVE fast-path hits, and failed auth requests. |
+| `campaign` | `high` (multi-tool) / `medium` (single-tool) / `critical` (+ exploit-success) | `inferred` | Episodic burst-and-pause agent rhythm gated on stage progression (`≥ campaign_min_stages` of `enum` / `auth` / `probe:<class>` / `probe:cve` / `probe:signature` / `impact`), machine-like think pauses (`think_time_pauses ≥ 0.5`), and calibrated confidence (`≥ campaign_min_confidence`, incorporating response-conditioned `adaptation` across episodes). `enum` requires `≥ campaign_stage_enum_paths` (10) distinct paths and `≥ campaign_enum_4xx_ratio` (`0.5`) 4xx responses. Multi-tool: `≥ 3` episodes, `≥ 2` attack episodes, `≥ 2` tools (excluding `empty-ua`). Single-tool: `≥ 5` episodes, `≥ 3` attack episodes. Attack signals include offensive UAs, Suricata alerts, URI/body pattern hits, CVE fast-path hits, and failed auth requests. |
 | `sensor-health` | `high` | `measured` | `heartbeat_s > 0` and `eve_path` configured, but no Suricata record (including `stats`) has arrived for `heartbeat_s` seconds. |
 | `brand-impersonation` | `high` (`≥ 0.60`) / `medium` (`≥ 0.35`) / `low` | `inferred` | On-demand `aof_watch brandwatch` lookalike domain scan (typosquats, ASCII/IDN punycode homoglyphs, combosquats, TLD swaps, hyphenations) scored from DNS resolution, RDAP registration age, page title/favicon match, password/login forms, TLS certificate CN/SAN, and multi-reason overlap. |
 
@@ -98,10 +98,45 @@ Configuration is TOML with `${ENV_VAR}` expansion (unresolved placeholders error
 - **`[sensor]`**: `trusted_proxies` (CIDR list for X-Forwarded-For rightmost-untrusted resolution), optional `heartbeat_s` alias.
 - **`[brandwatch]`**: `domains` (`[]`, protected lowercase hostnames with 2+ labels), `keywords` (`["login", "secure", "verify", "support", "account", "update", "signin"]`), `tlds` (`["com", "net", "org", "co", "io", "my", "xyz", "top", "info", "online", "site", "click"]`), `max_candidates` (`500`, `1..5000`), `state_file` (`""` → `state_dir/brandwatch.json`), `timeout_s` (`5`), `http_max_bytes` (`200000`). Omitting the section leaves brandwatch unconfigured.
 - **`[[asset]]`**: `name`, `ip`, `ports`, optional `tags` (list of short lowercase stack tags such as `["iis", "aspnet"]` used to scope CVE rules).
-- **`[[access_log]]`**: `name`, `path` (supports globs), `format` (`nginx-json` | `envoy-json` | `json`), `asset`, optional `fields = { … }` (dotted keys and `.0` list indices), optional `hosts = { "host[:port]" = "asset", "*.dom" = "asset" }`.
+- **`[[access_log]]`**: `name`, `path` (supports globs), `format` (`nginx-json` | `envoy-json` | `json`), `asset`, optional `fields = { … }` (dotted keys and `.0` list indices, including optional `body` and `headers`), optional `hosts = { "host[:port]" = "asset", "*.dom" = "asset" }`.
 - **`[[notify]]`**: `name`, `type` (`file` | `stdout` | `webhook` | `slack`), `enabled`, `min_severity` (`"medium"`), optional `categories`, `timeout_s` (`5`), `retries` (`3`), `backoff_s` (`1`), `path` (for `file`), `url` (`https://` for `webhook`/`slack`), `secret` (HMAC-SHA256 for `webhook`).
 
 When `kill_switch_file` exists, `policy.outbound` becomes `false`: local channels (`file`, `stdout`) continue writing, while `webhook` and `slack` are skipped and logged to `decisions.jsonl`.
+
+### What the access-log parser can read
+
+In addition to standard request-line fields (`ts`, `src`, `xff`, `method`, `uri`/`path`/`query`, `status`, `ua`, `host`, `bytes`, `user`, `location`, `request`), `AccessLogParser` optionally ingests request bodies and headers whenever your proxy or API gateway logs them:
+
+- **`body`** (`nginx-json` / `envoy-json` default: `request_body`): raw request-body string clipped to **4096 chars** (stored as-is without decoding; `"-"` or non-strings become `""`). Used by `patterns`, `campaign` (`probe:<class>` stages), and `cve` (`body_regex`), plus `auth-abuse` username extraction. Raw bodies are never copied into emitted alerts.
+- **`headers`** (`nginx-json` / `envoy-json` default: `headers`): accepts either a JSON object (`{"User-Agent": "…"}` or `{"User-Agent": ["…"]}`) or a text block of `Name: value` lines; normalised to `{lowercased-name: first value}` with values clipped to **1024 chars** and at most **64 headers** (malformed shapes become `{}`). Used by `cve` rules defining `header_regex`.
+- Custom JSON schemas can map either key via `[[access_log]].fields` (dotted paths supported):
+
+```toml
+[[access_log]]
+name = "api-gateway"
+path = "/var/log/gateway/access.jsonl"
+format = "json"
+asset = "demo-app"
+fields = { ts = "timestamp", src = "client_ip", method = "request.method", uri = "request.uri", status = "status", body = "request.body", headers = "request.headers" }
+```
+
+For **nginx**, enable `escape=json` and include `$request_body` (plus any headers you wish to log as an object) in `log_format`:
+
+```nginx
+log_format aofw_json escape=json '{'
+  '"time_iso8601":"$time_iso8601",'
+  '"remote_addr":"$remote_addr",'
+  '"http_x_forwarded_for":"$http_x_forwarded_for",'
+  '"request_method":"$request_method",'
+  '"request_uri":"$request_uri",'
+  '"status":$status,'
+  '"http_user_agent":"$http_user_agent",'
+  '"http_host":"$http_host",'
+  '"body_bytes_sent":$body_bytes_sent,'
+  '"request_body":"$request_body",'
+  '"headers":{"x-forwarded-host":"$http_x_forwarded_host","x-api-version":"$http_x_api_version"}'
+'}';
+```
 
 ## Alert schema (`aofw.alert/v1`)
 
@@ -160,7 +195,9 @@ stacks = ["iis", "aspnet"]                                      # optional: matc
 kev = false                                                     # optional: also elevated by local KEV cache
 source = "https://nvd.nist.gov/vuln/detail/CVE-2026-145705"     # optional: advisory link for responders
 methods = ["GET", "POST"]                                       # optional: empty = any HTTP method
-pattern = '''(?i)(?:web\.config|web~1\.con)'''                  # required: regex searched on raw + 1–2 decoded passes
+pattern = '''(?i)(?:web\.config|web~1\.con)'''                  # URI regex (raw + 1–2 decoded passes); at least one of pattern / body_regex / header_regex required
+# body_regex = '''(?i)"__type__"\s*:\s*"System\.Diagnostics'''  # optional: case-insensitive regex searched on logged request body
+# header_regex = '''(?i)^x-api-version:\s*\$\{jndi:'''          # optional: case-insensitive regex searched on each logged header as "name: value"
 success = { statuses = [200], min_bytes = 200, window_s = 60 }  # optional: heuristic response corroboration
 ```
 
@@ -185,8 +222,8 @@ python3 -m aof_watch cve list -c examples/aof-watch.toml
 
 ### What the CVE fast path can and cannot see
 
-- **Can see**: raw and 1–2× percent-decoded request targets (`path` and `query`, catching double-encoded evasions such as `%2522`), HTTP method, response status code, and response byte count. Hits feed `campaign` as an attack signal with stage `probe:cve`.
-- **Cannot see**: HTTP request headers, cookies, or request/response bodies. CVEs whose exploitation relies on cookies or headers (for example `php2shell`, `CVE-2026-109618`/`109619`) do not have a reliable access-log-only URI signature — detect those with Suricata HTTP inspection or reverse-proxy header/cookie telemetry. Likewise, `vuln-confirmed` corroboration (`basis = "inferred"`) is a status/size heuristic over related paths within `success.window_s`, not response-body verification.
+- **Can see**: raw and 1–2× percent-decoded request targets (`pattern` over `path` and `query`, catching double-encoded evasions such as `%2522`), HTTP method, response status code, response byte count, and — when the access log captures them — logged request bodies (`body_regex`) and logged request headers (`header_regex` over `name: value`). A rule matches when any of its configured regexes matches, and hits feed `campaign` as an attack signal with stage `probe:cve`.
+- **Cannot see**: response bodies, or request bodies/headers/cookies that your reverse proxy does not log. CVEs whose exploitation relies on unlogged headers or cookies (for example `php2shell`, `CVE-2026-109618`/`109619`) still require Suricata HTTP inspection or reverse-proxy header/cookie logging. Likewise, `vuln-confirmed` corroboration (`basis = "inferred"`) is a status/size heuristic over related paths within `success.window_s`, not response-body verification.
 
 ## Brand / phishing-domain watch
 
