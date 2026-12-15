@@ -1,0 +1,75 @@
+# Example AOF Watch configuration for local replay and testing.
+#
+# Quickstart:
+#   python3 -m aof_watch check-config -c examples/aof-watch.toml
+#   python3 -m aof_watch replay -c examples/aof-watch.toml examples/nginx-access.log --no-notify
+
+[engine]
+state_dir = "./state"
+eve_path = ""
+start_at = "begin"
+poll_interval_s = 0.5
+status_every_s = 15
+heartbeat_s = 0
+allowed_lateness_s = 5
+resume = false
+
+[policy]
+min_severity = "low"
+dedupe_window_s = 300
+reminder_s = 900
+max_alerts_per_hour = 60
+max_critical_per_hour = 30
+kill_switch_file = "./KILL"
+allowed_actions = ["notify"]
+
+[detect]
+recon_window_s = 60
+recon_min_requests = 60
+recon_min_paths = 40
+auth_window_s = 300
+auth_min_failures = 10
+auth_min_usernames = 5
+auth_success_after_failures = 5
+auth_paths = "(?i)(/login|/signin|/auth|/token|/session)"
+auth_fail_statuses = [401, 403]
+auth_success_statuses = [200]
+campaign_window_s = 900
+campaign_gap_s = 8
+campaign_gap_min_s = 4
+campaign_min_episodes = 3
+campaign_min_attack_episodes = 2
+campaign_min_tools = 2
+campaign_single_tool_min_episodes = 5
+campaign_adaptive_gap = true
+
+[sensor]
+trusted_proxies = []
+
+[[asset]]
+name = "demo-app"
+ip = "127.0.0.1"
+ports = [8088]
+
+[[access_log]]
+name = "ingress"
+path = "./nginx-access.log"
+format = "nginx-json"
+asset = "demo-app"
+hosts = { "app.example.org" = "demo-app", "*.example.org" = "demo-app" }
+
+[[notify]]
+name = "audit-file"
+type = "file"
+enabled = true
+path = "./alerts.jsonl"
+min_severity = "low"
+
+[[notify]]
+name = "slack-ops"
+type = "slack"
+enabled = false
+url = "${AOFW_SLACK_WEBHOOK}"
+min_severity = "high"
+timeout_s = 5
+retries = 3

@@ -1,0 +1,13 @@
+state/
+examples/state/
+__pycache__/
+*.py[cod]
+alerts.jsonl
+examples/alerts.jsonl
+KILL
+.venv/
+venv/
+.pytest_cache/
+dist/
+build/
+*.egg-info/

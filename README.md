@@ -1,0 +1,133 @@
+# AOF Watch
+
+**AOF Watch** is a zero-dependency, Python 3.11+ detection-and-notification framework that watches local HTTP access logs and optional Suricata `eve.json` telemetry for signs of **agentic offensive framework** (AOF) activity — LLM-driven attackers that plan, run scanners, read output, pause to reason, switch tools, and progress from reconnaissance to authentication abuse and exploitation. Phase 1 is strictly **notify-only**: it never modifies firewall rules, never blocks traffic, and emits structured `aofw.alert/v1` notifications for a human responder.
+
+## How it works
+
+```
+  nginx / envoy / generic JSON logs       Suricata eve.json (optional)
+                 │                                     │
+                 ▼                                     ▼
+        ┌───────────────────┐                 ┌─────────────────┐
+        │   FileFollower    │                 │   FileFollower  │
+        │ (inode+offset/gz) │                 │ (heartbeat/eve) │
+        └─────────┬─────────┘                 └────────┬────────┘
+                  ▼                                    ▼
+           AccessLogParser                        EveParser
+           (XFF + host map)                (http / alert / stats)
+                  └──────────────┬─────────────────────┘
+                                 ▼
+                    EventClock (per-input watermark
+                         + allowed lateness)
+                                 ▼
+            Detectors (bounded per-(asset, entity) state)
+       tool-fingerprint · signature · recon · auth-abuse
+                   campaign (inferred) · sensor-health
+                                 ▼
+            Policy Engine (notify-only, deterministic)
+       min_severity · dedupe/update/reminder · hourly caps · KILL
+                                 ▼
+             Outbox (non-blocking queue + retry/backoff)
+          file · stdout · HMAC webhook · Slack incoming webhook
+                                 │
+                                 ▼
+          state_dir/{decisions.jsonl, status.json, checkpoint.json}
+```
+
+Every detector operates strictly on **event time** (`ts` / `timestamp`), never the wall clock, with per-input watermarks and configurable `allowed_lateness_s`. Evidence strings are control-character-stripped, length-capped, and passed through `aof_watch.redact` before leaving the process.
+
+## Quickstart
+
+Requires Python ≥ 3.11 (standard library only — no `pip install` needed).
+
+```bash
+# 1. Validate a configuration and inspect resolved assets/channels/placeholders
+python3 -m aof_watch check-config -c examples/aof-watch.toml
+
+# 2. Send a synthetic alert through enabled channels (writes examples/alerts.jsonl)
+python3 -m aof_watch test-notify -c examples/aof-watch.toml --channel audit-file
+
+# 3. Replay the bundled example access log (benign traffic + ffuf burst + slow agent)
+python3 -m aof_watch replay -c examples/aof-watch.toml examples/nginx-access.log --no-notify
+
+# 4. Run the labelled scenario corpus with precision/recall metrics
+python3 -m aof_watch eval
+
+# 5. Follow live logs (or add --once to drain available lines and exit, --resume to continue)
+python3 -m aof_watch run -c examples/aof-watch.toml --once
+```
+
+## Detection catalogue
+
+| Category | Severity | Basis | Trigger |
+| --- | --- | --- | --- |
+| `tool-fingerprint` | `low` (offensive) / `info` (scripted, monitor) | `measured` | First match of a client's User-Agent against `aof_watch/data/ua_signatures.toml` per `(tool, src, asset)`. Weak signal; never escalated alone. |
+| `recon` | `medium` | `measured` | `≥ recon_min_requests` (60) requests hitting `≥ recon_min_paths` (40) distinct paths within `recon_window_s` (60 s) from one entity to one asset. |
+| `auth-guessing` | `medium` | `measured` | `≥ auth_min_failures` (10) failed auth responses (401/403 or 3xx bouncing back to `auth_paths`) within `auth_window_s` (300 s). |
+| `auth-spray` | `medium` | `measured` | `≥ auth_min_usernames` (5) distinct failing usernames (from request body or `user` field) within `auth_window_s` (300 s). |
+| `auth-success-after-failures` | `high` | `measured` | A state-changing success (`POST` etc. returning `auth_success_statuses`) after `≥ auth_success_after_failures` (5) prior failures from the same entity. |
+| `attack-attempt` / `vuln-confirmed` / `exploit-success` | `medium` / `high` / `critical` | `measured` | Suricata `alert` records mapped via rule metadata (`aofw_category` / `aofw_severity`, or the `adf_category` / `adf_severity` keys used by ADF rule packs) or fallback `aof_watch/data/suricata_map.toml`. |
+| `campaign` | `high` (multi-tool) / `medium` (single-tool) / `critical` (+ exploit-success) | `inferred` | Episodic burst-and-pause agent rhythm: multi-tool (`≥ 3` episodes, `≥ 2` attack episodes, `≥ 2` tools) or single-tool (`≥ 5` episodes, `≥ 3` attack episodes, LLM-like think pauses). Adaptive episode gap when `≥ 20` requests. |
+| `sensor-health` | `high` | `measured` | `heartbeat_s > 0` and `eve_path` configured, but no Suricata record (including `stats`) has arrived for `heartbeat_s` seconds. |
+
+## Configuration reference
+
+Configuration is TOML with `${ENV_VAR}` expansion (unresolved placeholders error only for enabled channels). Unknown keys at top level or inside any section fail validation.
+
+- **`[engine]`**: `state_dir` (`"./state"`), `eve_path` (`""`), `start_at` (`"end"` | `"begin"`), `poll_interval_s` (`0.5`), `status_every_s` (`15`), `heartbeat_s` (`0`), `allowed_lateness_s` (`5`), `resume` (`false`).
+- **`[policy]`**: `min_severity` (`"low"`), `dedupe_window_s` (`300`), `reminder_s` (`900`), `max_alerts_per_hour` (`60`), `max_critical_per_hour` (`30`), `kill_switch_file` (`"./KILL"`), `allowed_actions` (`["notify"]` — any other action is rejected).
+- **`[detect]`**: `recon_window_s` (`60`), `recon_min_requests` (`60`), `recon_min_paths` (`40`), `auth_window_s` (`300`), `auth_min_failures` (`10`), `auth_min_usernames` (`5`), `auth_success_after_failures` (`5`), `auth_paths`, `auth_fail_statuses` (`[401, 403]`), `auth_success_statuses` (`[200]`), `campaign_window_s` (`900`), `campaign_gap_s` (`8`), `campaign_gap_min_s` (`4`), `campaign_min_episodes` (`3`), `campaign_min_attack_episodes` (`2`), `campaign_min_tools` (`2`), `campaign_single_tool_min_episodes` (`5`), `campaign_adaptive_gap` (`true`).
+- **`[sensor]`**: `trusted_proxies` (CIDR list for X-Forwarded-For rightmost-untrusted resolution), optional `heartbeat_s` alias.
+- **`[[asset]]`**: `name`, `ip`, `ports`.
+- **`[[access_log]]`**: `name`, `path` (supports globs), `format` (`nginx-json` | `envoy-json` | `json`), `asset`, optional `fields = { … }` (dotted keys and `.0` list indices), optional `hosts = { "host[:port]" = "asset", "*.dom" = "asset" }`.
+- **`[[notify]]`**: `name`, `type` (`file` | `stdout` | `webhook` | `slack`), `enabled`, `min_severity` (`"medium"`), optional `categories`, `timeout_s` (`5`), `retries` (`3`), `backoff_s` (`1`), `path` (for `file`), `url` (`https://` for `webhook`/`slack`), `secret` (HMAC-SHA256 for `webhook`).
+
+When `kill_switch_file` exists, `policy.outbound` becomes `false`: local channels (`file`, `stdout`) continue writing, while `webhook` and `slack` are skipped and logged to `decisions.jsonl`.
+
+## Alert schema (`aofw.alert/v1`)
+
+```json
+{
+  "schema": "aofw.alert/v1",
+  "id": "a1b2c3d4e5f60718",
+  "type": "new",
+  "created_utc": "2026-12-15T10:02:34Z",
+  "severity": "high",
+  "category": "campaign",
+  "title": "Likely agentic attack campaign (multi-tool): 3 episodes, 2 with attack signals, tools: curl, nuclei, sqlmap",
+  "basis": "inferred",
+  "asset": {"name": "demo-app", "ip": "127.0.0.1", "ports": [8088]},
+  "source": {"ip": "203.0.113.84", "entity": "203.0.113.84"},
+  "first_utc": "2026-12-15T10:01:50Z",
+  "last_utc": "2026-12-15T10:02:34Z",
+  "count": 1,
+  "detections": [{"rule": "aofw:campaign", "msg": "multi-tool campaign, confidence 0.77, median pause 20.4s", "count": 3}],
+  "evidence": [{"ts": "2026-12-15T10:02:34Z", "method": "GET", "path": "/api/users?id=0'", "status": 500, "ua": "sqlmap/1.8.2#stable"}],
+  "features": {"variant": "multi-tool", "confidence": 0.77, "confidence_parts": {"episodes": 0.5, "attack_episodes": 0.67, "tool_diversity": 1.0, "think_time_pauses": 1.0, "exploit_success": 0.0}},
+  "recommended": ["An automated agent appears to be working this target: review the full request timeline for the source."],
+  "policy": {"phase": 1, "decision": "notify", "reason": "new finding", "outbound": true},
+  "suppressed_before": 0
+}
+```
+
+Alert `id` is `sha256(key + "|" + first_utc)[:16]`, making replays deterministic. Secrets in evidence (passwords, tokens, API keys, `Bearer`/`Basic` headers, cookies, URL userinfo, JWTs, and long random query values) are redacted via `aof_watch.redact`.
+
+## CLI commands
+
+- `python3 -m aof_watch run -c CONFIG [--resume] [--once]` — tail inputs, detect, notify, persist `status.json` / `checkpoint.json` / `decisions.jsonl`.
+- `python3 -m aof_watch check-config -c CONFIG` — validate config, print JSON summary, exit `0` or `2`.
+- `python3 -m aof_watch test-notify -c CONFIG [--channel NAME]` — send a synthetic `aofw.alert/v1` alert through enabled channels.
+- `python3 -m aof_watch replay -c CONFIG FILE [FILE ...] [--no-notify]` — deterministic event-time replay (auto-detects Suricata `eve.json` vs access log; supports `.gz`). `--no-notify` writes alerts as JSONL to stdout and summary JSON to stderr.
+- `python3 -m aof_watch score -c CONFIG --since ISO --until ISO [--alerts PATH]` — compute time-to-detect, alert mix, and suppressed counts for a window.
+- `python3 -m aof_watch eval [--scenarios DIR]` — run the labelled scenario corpus, print per-class precision/recall JSON, exit `1` on any regression.
+
+## Limitations
+
+- **Phase 1 is notify-only**: AOF Watch alerts humans and external SOAR/ticketing systems; it does not enforce blocks or rate limits itself.
+- **Campaign detection is inferred**: the `campaign` detector models temporal burst/pause rhythms and tool diversity. A sophisticated agent that spoofs browser User-Agents, runs through rotating residential proxies, and avoids known signatures can evade behavioral heuristics.
+- **Access-log-only deployments cannot confirm exploit success**: without a network or application sensor (such as Suricata inspecting responses), AOF Watch can see reconnaissance, auth abuse, and `auth-success-after-failures`, but cannot see RCE output or data exfiltration inside HTTP bodies.
+- **No TLS decryption or deep payload inspection**: AOF Watch reads local log files written by reverse proxies or sensors; it never captures packets or terminates TLS itself.
+
+## Relationship to other tools
+
+AOF Watch draws conceptual inspiration from established open-source host/network security telemetry tools (such as Suricata, Fail2ban, CrowdSec, and ElastAlert/Sigma-style detection pipelines), adapted specifically to the episodic burst-pause-adapt signature of LLM-driven offensive agents. It is an independent project with no affiliation to any of those projects or to any offensive framework mentioned as context.

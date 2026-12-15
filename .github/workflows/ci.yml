@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "feat/**"]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Compile check
+        run: python3 -m compileall -q aof_watch tests
+
+      - name: CLI help check
+        run: python3 -m aof_watch --help
+
+      - name: Unit tests
+        run: python3 -m unittest discover -s tests -t . -v
+
+      - name: Scenario corpus eval
+        run: python3 -m aof_watch eval
+
+      - name: Example replay smoke test
+        run: python3 -m aof_watch replay -c examples/aof-watch.toml examples/nginx-access.log --no-notify > /dev/null
