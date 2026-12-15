@@ -123,6 +123,7 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(cfg.detect["campaign_min_stages"], 2)
         self.assertEqual(cfg.detect["campaign_min_confidence"], 0.65)
         self.assertEqual(cfg.detect["campaign_stage_enum_paths"], 10)
+        self.assertEqual(cfg.detect["campaign_enum_4xx_ratio"], 0.5)
 
         with self.assertRaises(ConfigError) as ctx:
             config_from_dict({
@@ -130,15 +131,26 @@ class TestConfig(unittest.TestCase):
                     "campaign_min_stages": 0,
                     "campaign_min_confidence": 1.5,
                     "campaign_stage_enum_paths": 0,
+                    "campaign_enum_4xx_ratio": 1.2,
                 },
             })
         joined = " ".join(ctx.exception.errors)
         self.assertIn("campaign_min_stages", joined)
         self.assertIn("campaign_min_confidence", joined)
         self.assertIn("campaign_stage_enum_paths", joined)
+        self.assertIn("campaign_enum_4xx_ratio", joined)
 
-        cfg_high = config_from_dict({"detect": {"campaign_min_stages": 5}})
-        self.assertEqual(cfg_high.detect["campaign_min_stages"], 5)
+        with self.assertRaises(ConfigError) as ctx_neg:
+            config_from_dict({"detect": {"campaign_enum_4xx_ratio": -0.1}})
+        self.assertTrue(any("campaign_enum_4xx_ratio" in e for e in ctx_neg.exception.errors))
+
+        cfg_bounds = config_from_dict({
+            "detect": {"campaign_min_stages": 5, "campaign_enum_4xx_ratio": 0.0},
+        })
+        self.assertEqual(cfg_bounds.detect["campaign_min_stages"], 5)
+        self.assertEqual(cfg_bounds.detect["campaign_enum_4xx_ratio"], 0.0)
+        cfg_one = config_from_dict({"detect": {"campaign_enum_4xx_ratio": 1.0}})
+        self.assertEqual(cfg_one.detect["campaign_enum_4xx_ratio"], 1.0)
 
 
 if __name__ == "__main__":
