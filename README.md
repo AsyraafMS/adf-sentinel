@@ -21,7 +21,7 @@
                          + allowed lateness)
                                  ▼
             Detectors (bounded per-(asset, entity) state)
-       tool-fingerprint · signature · recon · auth-abuse
+     tool-fingerprint · signature · patterns · recon · auth-abuse
                    campaign (inferred) · sensor-health
                                  ▼
             Policy Engine (notify-only, deterministic)
@@ -66,8 +66,9 @@ python3 -m aof_watch run -c examples/aof-watch.toml --once
 | `auth-guessing` | `medium` | `measured` | `≥ auth_min_failures` (10) failed auth responses (401/403 or 3xx bouncing back to `auth_paths`) within `auth_window_s` (300 s). |
 | `auth-spray` | `medium` | `measured` | `≥ auth_min_usernames` (5) distinct failing usernames (from request body or `user` field) within `auth_window_s` (300 s). |
 | `auth-success-after-failures` | `high` | `measured` | A state-changing success (`POST` etc. returning `auth_success_statuses`) after `≥ auth_success_after_failures` (5) prior failures from the same entity. |
+| `attack-attempt` (URI patterns) | `medium` | `measured` | Access-log request path/query (percent-decoded up to 2 passes) matches a rule in `aof_watch/data/uri_patterns.toml` (`traversal`, `sensitive-file`, `null-byte`, `sqli`, `cmd-injection`, `xss`, `ssti-jndi`). Emits at most once per `(asset, entity, class)` every 30 s; evidence retains the raw redacted URI. |
 | `attack-attempt` / `vuln-confirmed` / `exploit-success` | `medium` / `high` / `critical` | `measured` | Suricata `alert` records mapped via rule metadata (`aofw_category` / `aofw_severity`, or the `adf_category` / `adf_severity` keys used by ADF rule packs) or fallback `aof_watch/data/suricata_map.toml`. |
-| `campaign` | `high` (multi-tool) / `medium` (single-tool) / `critical` (+ exploit-success) | `inferred` | Episodic burst-and-pause agent rhythm: multi-tool (`≥ 3` episodes, `≥ 2` attack episodes, `≥ 2` tools) or single-tool (`≥ 5` episodes, `≥ 3` attack episodes, LLM-like think pauses). Adaptive episode gap when `≥ 20` requests. |
+| `campaign` | `high` (multi-tool) / `medium` (single-tool) / `critical` (+ exploit-success) | `inferred` | Episodic burst-and-pause agent rhythm gated on stage progression (`≥ campaign_min_stages` of `enum` / `auth` / `probe:<class>` / `probe:signature` / `impact`), machine-like think pauses (`think_time_pauses ≥ 0.5`), and minimum confidence (`≥ campaign_min_confidence`). Multi-tool: `≥ 3` episodes, `≥ 2` attack episodes, `≥ 2` tools (excluding `empty-ua`). Single-tool: `≥ 5` episodes, `≥ 3` attack episodes. Attack signals include offensive UAs, Suricata alerts, URI-pattern hits, and failed auth requests. |
 | `sensor-health` | `high` | `measured` | `heartbeat_s > 0` and `eve_path` configured, but no Suricata record (including `stats`) has arrived for `heartbeat_s` seconds. |
 
 ## Configuration reference
@@ -76,7 +77,7 @@ Configuration is TOML with `${ENV_VAR}` expansion (unresolved placeholders error
 
 - **`[engine]`**: `state_dir` (`"./state"`), `eve_path` (`""`), `start_at` (`"end"` | `"begin"`), `poll_interval_s` (`0.5`), `status_every_s` (`15`), `heartbeat_s` (`0`), `allowed_lateness_s` (`5`), `resume` (`false`).
 - **`[policy]`**: `min_severity` (`"low"`), `dedupe_window_s` (`300`), `reminder_s` (`900`), `max_alerts_per_hour` (`60`), `max_critical_per_hour` (`30`), `kill_switch_file` (`"./KILL"`), `allowed_actions` (`["notify"]` — any other action is rejected).
-- **`[detect]`**: `recon_window_s` (`60`), `recon_min_requests` (`60`), `recon_min_paths` (`40`), `auth_window_s` (`300`), `auth_min_failures` (`10`), `auth_min_usernames` (`5`), `auth_success_after_failures` (`5`), `auth_paths`, `auth_fail_statuses` (`[401, 403]`), `auth_success_statuses` (`[200]`), `campaign_window_s` (`900`), `campaign_gap_s` (`8`), `campaign_gap_min_s` (`4`), `campaign_min_episodes` (`3`), `campaign_min_attack_episodes` (`2`), `campaign_min_tools` (`2`), `campaign_single_tool_min_episodes` (`5`), `campaign_adaptive_gap` (`true`).
+- **`[detect]`**: `recon_window_s` (`60`), `recon_min_requests` (`60`), `recon_min_paths` (`40`), `auth_window_s` (`300`), `auth_min_failures` (`10`), `auth_min_usernames` (`5`), `auth_success_after_failures` (`5`), `auth_paths`, `auth_fail_statuses` (`[401, 403]`), `auth_success_statuses` (`[200]`), `campaign_window_s` (`900`), `campaign_gap_s` (`8`), `campaign_gap_min_s` (`4`), `campaign_min_episodes` (`3`), `campaign_min_attack_episodes` (`2`), `campaign_min_tools` (`2`), `campaign_single_tool_min_episodes` (`5`), `campaign_adaptive_gap` (`true`), `campaign_min_stages` (`2`), `campaign_min_confidence` (`0.65`), `campaign_stage_enum_paths` (`10`).
 - **`[sensor]`**: `trusted_proxies` (CIDR list for X-Forwarded-For rightmost-untrusted resolution), optional `heartbeat_s` alias.
 - **`[[asset]]`**: `name`, `ip`, `ports`.
 - **`[[access_log]]`**: `name`, `path` (supports globs), `format` (`nginx-json` | `envoy-json` | `json`), `asset`, optional `fields = { … }` (dotted keys and `.0` list indices), optional `hosts = { "host[:port]" = "asset", "*.dom" = "asset" }`.
@@ -91,19 +92,19 @@ When `kill_switch_file` exists, `policy.outbound` becomes `false`: local channel
   "schema": "aofw.alert/v1",
   "id": "a1b2c3d4e5f60718",
   "type": "new",
-  "created_utc": "2026-12-15T10:02:34Z",
+  "created_utc": "2026-12-15T10:02:58Z",
   "severity": "high",
   "category": "campaign",
-  "title": "Likely agentic attack campaign (multi-tool): 3 episodes, 2 with attack signals, tools: curl, nuclei, sqlmap",
+  "title": "Likely agentic attack campaign (multi-tool): 4 episodes, 3 with attack signals, stages: auth, enum, tools: curl, nuclei, python-requests, sqlmap",
   "basis": "inferred",
   "asset": {"name": "demo-app", "ip": "127.0.0.1", "ports": [8088]},
   "source": {"ip": "203.0.113.84", "entity": "203.0.113.84"},
   "first_utc": "2026-12-15T10:01:50Z",
-  "last_utc": "2026-12-15T10:02:34Z",
+  "last_utc": "2026-12-15T10:02:58Z",
   "count": 1,
-  "detections": [{"rule": "aofw:campaign", "msg": "multi-tool campaign, confidence 0.77, median pause 20.4s", "count": 3}],
-  "evidence": [{"ts": "2026-12-15T10:02:34Z", "method": "GET", "path": "/api/users?id=0'", "status": 500, "ua": "sqlmap/1.8.2#stable"}],
-  "features": {"variant": "multi-tool", "confidence": 0.77, "confidence_parts": {"episodes": 0.5, "attack_episodes": 0.67, "tool_diversity": 1.0, "think_time_pauses": 1.0, "exploit_success": 0.0}},
+  "detections": [{"rule": "aofw:campaign", "msg": "multi-tool campaign, confidence 0.83, stages: auth, enum, median pause 20.4s", "count": 4}],
+  "evidence": [{"ts": "2026-12-15T10:02:58Z", "method": "POST", "path": "/login", "status": 401, "ua": "python-requests/2.31.0"}],
+  "features": {"variant": "multi-tool", "confidence": 0.83, "stages": ["auth", "enum"], "confidence_parts": {"episodes": 0.67, "attack_episodes": 1.0, "tool_diversity": 1.0, "think_time_pauses": 1.0, "exploit_success": 0.0}},
   "recommended": ["An automated agent appears to be working this target: review the full request timeline for the source."],
   "policy": {"phase": 1, "decision": "notify", "reason": "new finding", "outbound": true},
   "suppressed_before": 0
@@ -120,6 +121,12 @@ Alert `id` is `sha256(key + "|" + first_utc)[:16]`, making replays deterministic
 - `python3 -m aof_watch replay -c CONFIG FILE [FILE ...] [--no-notify]` — deterministic event-time replay (auto-detects Suricata `eve.json` vs access log; supports `.gz`). `--no-notify` writes alerts as JSONL to stdout and summary JSON to stderr.
 - `python3 -m aof_watch score -c CONFIG --since ISO --until ISO [--alerts PATH]` — compute time-to-detect, alert mix, and suppressed counts for a window.
 - `python3 -m aof_watch eval [--scenarios DIR]` — run the labelled scenario corpus, print per-class precision/recall JSON, exit `1` on any regression.
+
+## What's new in v0.2
+
+- **URI-pattern attack signals (`patterns` detector)**: access-log paths and queries are percent-decoded (up to 2 passes) and matched against `aof_watch/data/uri_patterns.toml` (`traversal`, `sensitive-file`, `null-byte`, `sqli`, `cmd-injection`, `xss`, `ssti-jndi`), emitting measured `attack-attempt` findings and feeding class-specific `probe:<class>` stage signals to `campaign` even without Suricata.
+- **Stage-gated campaign detection**: both multi-tool and single-tool campaign rules now require progression across `≥ campaign_min_stages` (default `2`) of `enum`, `auth`, `probe:<class>`, `probe:signature`, and `impact`, machine-like think pauses (`think_time_pauses ≥ 0.5`), and `confidence ≥ campaign_min_confidence` (`0.65`) — preventing false positives on human pentesters running two tools minutes apart, single-class drive-by probes, or scheduled enumeration-only CI/DAST pipelines.
+- **Tool hygiene & failed-auth signals**: `empty-ua` (and non-tool classes) no longer count toward campaign tool diversity, and failed authentication requests now feed `campaign` as `auth`-stage attack signals so `curl`-only agents probing payloads and logins are caught.
 
 ## Limitations
 

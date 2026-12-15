@@ -27,6 +27,10 @@ This repository contains **AOF Watch**, a standard-library-only Python 3.11+ sec
 3. Import the module in `aof_watch/detectors/__init__.py` and insert its name into `ORDER` in `aof_watch/detectors/base.py`.
 4. Add unit tests (below-threshold, threshold, and negative controls) in `tests/test_detectors.py` and, where appropriate, a labelled scenario in `tests/scenarios/`.
 
+### Adding URI patterns & campaign notes
+- New URI attack patterns go in `aof_watch/data/uri_patterns.toml` (classes: `traversal`, `sensitive-file`, `sqli`, `cmd-injection`, `xss`, `ssti-jndi`, `null-byte`), shared by `aof_watch/detectors/patterns.py` (`match_patterns`) and `aof_watch/detectors/campaign.py`.
+- The `campaign` detector's firing decision is **stages-gated**: both multi-tool and single-tool variants require `len(stages) >= campaign_min_stages`, `think_time_pauses >= 0.5`, and `confidence >= campaign_min_confidence` (stages: `enum`, `auth`, `probe:<class>`, `probe:signature`, `impact`). Do not weaken these gates to pass a fixture.
+
 ### Adding a config key
 1. Add the key and its default value to the relevant `*_DEFAULTS` dict in `aof_watch/config.py`.
 2. Add range/type validation in `config_from_dict()` (`_section` automatically rejects unknown keys and enforces types from the default).
