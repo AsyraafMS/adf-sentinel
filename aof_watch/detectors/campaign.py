@@ -16,9 +16,10 @@ Attack episodes
     Episodes containing an attack signal: a Suricata signature in the attack categories
     (``attack-attempt`` / ``vuln-confirmed`` / ``exploit-success``), an HTTP request whose
     User-Agent is an *offensive* tool, an HTTP request matching a URI attack pattern
-    (:func:`aof_watch.detectors.patterns.match_patterns`), or a failed authentication request
-    (path matches ``auth_paths`` with status in ``auth_fail_statuses`` or a 3xx redirect back
-    to ``auth_paths``).
+    (:func:`aof_watch.detectors.patterns.match_patterns`), a CVE fast-path rule hit
+    (``ev.cve`` annotated by :mod:`aof_watch.detectors.cve`), or a failed authentication
+    request (path matches ``auth_paths`` with status in ``auth_fail_statuses`` or a 3xx
+    redirect back to ``auth_paths``).
 Tools
     Distinct offensive or scripted User-Agent fingerprints (``curl``, ``python-requests``,
     ``nuclei``…), excluding ``empty-ua`` and non-tool classes (browsers, monitors, crawlers).
@@ -34,6 +35,8 @@ Stages
     * ``probe:<class>`` — episode contains a URI-pattern hit of that class
       (``probe:traversal``, ``probe:sensitive-file``, ``probe:null-byte``, ``probe:sqli``,
       ``probe:cmd-injection``, ``probe:xss``, ``probe:ssti-jndi``);
+    * ``probe:cve`` — episode contains an HTTP request matching a CVE fast-path rule
+      (``ev.cve``);
     * ``probe:signature`` — episode contains a Suricata ``attack-attempt`` or ``vuln-confirmed``
       alert;
     * ``impact`` — episode contains an ``exploit-success`` signature.
@@ -354,6 +357,9 @@ class CampaignDetector(Detector):
         if hits:
             for cls, _name in hits:
                 stages.append(f"probe:{cls}")
+            level = max(level, ATTACK)
+        if ev.cve:
+            stages.append("probe:cve")
             level = max(level, ATTACK)
         return level, tuple(stages)
 

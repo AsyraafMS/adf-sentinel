@@ -1,0 +1,76 @@
+# Bundled CVE fast-path rules for the ``cve`` detector.
+#
+# IMPORTANT: Every rule in this file is a grounded **example** derived from
+# public advisory descriptions — review and tune patterns, stacks, methods, and
+# response-corroboration thresholds for your own applications. To override a
+# bundled rule (same ``id``) or add new rules without waiting for a release,
+# drop ``*.toml`` files into ``[detect] cve_rules_dir``.
+#
+# Matching runs case-insensitively (re.search) against the raw request target
+# (``path`` or ``path?query``) and 1–2 percent-decoded passes.
+
+# Example rule (tune for your ASP.NET paths): CVE-2026-142748 ("NemesIIS")
+# Public advisory describes ASP.NET RCE triggered via crafted encoded quote or
+# line-separator characters in a ``.aspx`` URL path.
+[[cve]]
+id = "CVE-2026-142748"
+name = "NemesIIS"
+published = "2026-12-08"
+stacks = ["iis", "aspnet"]
+severity = "high"
+kev = true
+source = "https://nvd.nist.gov/vuln/detail/CVE-2026-142748"
+methods = ["GET", "POST"]
+pattern = '''(?i)\.aspx/.*(?:%22|%27|%0a|%0d|%e2%80%a8|%e2%80%a9|%2522)'''
+
+# Example rule (tune for your IIS / ASP.NET deployment): CVE-2026-105519
+# Public advisory describes IIS path/query desync involving cookieless ASP.NET
+# session markers ``(X(`` / ``(A(`` / ``(S(`` or encoded traversal markers.
+# Severity is intentionally omitted so it defaults to ``medium`` and promotes
+# to ``high`` automatically when present in the local KEV cache.
+[[cve]]
+id = "CVE-2026-105519"
+name = "IIS path/query desync"
+published = "2026-12-08"
+stacks = ["iis", "aspnet"]
+kev = false
+source = "https://nvd.nist.gov/vuln/detail/CVE-2026-105519"
+pattern = '''(?i)(?:\(X\(|\(A\(|\(S\(|%28x%28|%2e%2e)'''
+
+# Example rule (tune ``min_bytes`` for your config sizes): CVE-2026-145705 ("iis2bleed")
+# Public advisory describes HTTP.sys leaking ``web.config`` (including 8.3 short
+# names such as ``web~1.con``). A follow-up 200 response >= 200 bytes on a
+# matching/related path within 60 s triggers an inferred ``vuln-confirmed``
+# finding (heuristic only — access logs do not contain response bodies).
+[[cve]]
+id = "CVE-2026-145705"
+name = "iis2bleed"
+published = "2026-12-08"
+stacks = ["iis", "aspnet"]
+kev = false
+source = "https://nvd.nist.gov/vuln/detail/CVE-2026-145705"
+pattern = '''(?i)(?:web\.config|web~1\.con)'''
+success = { statuses = [200], min_bytes = 200, window_s = 60 }
+
+# Example template ONLY (commented out — do NOT enable blindly):
+# CVE-2026-109618 / CVE-2026-109619 ("php2shell")
+#
+# There is NO reliable access-log-only URI signature for php2shell: public
+# descriptions indicate exploitation manipulates PHP session cookies/headers,
+# which are not captured in standard HTTP access-log request lines. Detecting
+# php2shell requires header/cookie-level telemetry (for example Suricata HTTP
+# inspection or reverse-proxy header/cookie logging) rather than URI regexes.
+#
+# If you have a site-specific URI IOC or canary endpoint to watch in access
+# logs, copy this template into a ``.toml`` file under ``cve_rules_dir`` and
+# supply a concrete ``pattern``:
+#
+# [[cve]]
+# id = "CVE-2026-109618"
+# name = "php2shell (requires header/cookie telemetry)"
+# published = "2026-10-15"
+# stacks = ["php"]
+# kev = false
+# source = "https://nvd.nist.gov/vuln/detail/CVE-2026-109618"
+# methods = ["GET", "POST"]
+# pattern = '''<insert site-specific URI regex>'''

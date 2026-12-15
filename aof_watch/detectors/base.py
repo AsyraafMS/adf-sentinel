@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 AnyEvent = Event | AlertEvent | LivenessEvent
 
 # Evaluation order matters: campaign consumes annotations produced earlier.
-ORDER = ("tool-fingerprint", "signature", "patterns", "recon", "auth-abuse", "campaign", "sensor-health")
+ORDER = ("tool-fingerprint", "signature", "patterns", "cve", "recon", "auth-abuse", "campaign", "sensor-health")
 
 RECOMMENDED: dict[str, list[str]] = {
     "tool-fingerprint": ["Check whether this client is an authorised scanner or test job."],
