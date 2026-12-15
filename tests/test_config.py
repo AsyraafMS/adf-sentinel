@@ -224,6 +224,26 @@ class TestConfig(unittest.TestCase):
         self.assertIn("brandwatch.timeout_s", joined)
         self.assertIn("brandwatch.http_max_bytes", joined)
 
+    def test_access_log_body_and_headers_field_mappings_accepted(self) -> None:
+        cfg = config_from_dict({
+            "asset": [{"name": "api"}],
+            "access_log": [{
+                "name": "gw",
+                "path": "/tmp/gw.jsonl",
+                "format": "json",
+                "asset": "api",
+                "fields": {
+                    "ts": "timestamp",
+                    "src": "client_ip",
+                    "uri": "request.uri",
+                    "body": "request.body",
+                    "headers": "request.headers",
+                },
+            }],
+        })
+        self.assertEqual(cfg.access_logs[0].fields["body"], "request.body")
+        self.assertEqual(cfg.access_logs[0].fields["headers"], "request.headers")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -17,10 +17,12 @@ from aof_watch.model import AlertEvent, Event, LivenessEvent
 
 def _ev(ts: float, path: str = "/", status: int = 200, ua: str = "Mozilla/5.0 Chrome/120.0",
         method: str = "GET", src: str = "198.51.100.5", user: str = "", location: str = "",
-        query: str = "", nbytes: int = 512) -> Event:
+        query: str = "", nbytes: int = 512, body: str = "",
+        headers: dict[str, str] | None = None) -> Event:
     return Event(
         ts=ts, asset="app", src=src, method=method, path=path, query=query, status=status,
         ua=ua, bytes=nbytes, user=user, location=location, entity=src,
+        body=body, headers=dict(headers) if headers else {},
     )
 
 
@@ -243,6 +245,51 @@ class TestPatternsDetector(unittest.TestCase):
         self.assertEqual(det2.observe(_ev(140.0, path="/.env")), [])
         det2.prune(200.0)
         self.assertEqual(len(det2.observe(_ev(201.0, path="/.env"))), 1)
+
+    def test_body_pattern_matching_double_encoding_and_source_features(self) -> None:
+        # Pure helper: SQLi and cmd-injection only in body match; benign body does not.
+        self.assertEqual(match_patterns("/api/echo", "", "hello"), [])
+        self.assertEqual(match_patterns("/api/login", "", '{"username":"alice","password":"Winter2026!"}'), [])
+        sqli_hits = {c for c, _ in match_patterns("/api/search", "", '{"q": "1 UNION SELECT 1,2"}')}
+        self.assertIn("sqli", sqli_hits)
+        cmd_hits = {c for c, _ in match_patterns("/api/ping", "", "host=127.0.0.1;whoami")}
+        self.assertIn("cmd-injection", cmd_hits)
+        # Double-encoded payloads in the body match (up to 2 passes).
+        dbl_sqli = {c for c, _ in match_patterns("/api/search", "", "q=1%2527%2520or%2520%25271%2527%253D%25271")}
+        self.assertIn("sqli", dbl_sqli)
+        dbl_cmd = {c for c, _ in match_patterns("/api/ping", "", "host=127.0.0.1%253Bid")}
+        self.assertIn("cmd-injection", dbl_cmd)
+
+        # Detector: body-only hit sets source="body" and body_match=True; raw body is not leaked.
+        det = PatternsDetector(default_config(), UATable())
+        ev_body = _ev(
+            100.0, path="/api/ping", method="POST",
+            body="secret=TopSecretBodyVal&host=127.0.0.1;id",
+        )
+        got_body = det.observe(ev_body)
+        self.assertEqual(len(got_body), 1)
+        fb = got_body[0]
+        self.assertEqual(fb.features["class"], "cmd-injection")
+        self.assertEqual(fb.features["source"], "body")
+        self.assertTrue(fb.features["body_match"])
+        self.assertNotIn("body", fb.features)
+        self.assertEqual(fb.features["path"], "/api/ping")
+        self.assertEqual(fb.evidence[0]["path"], "/api/ping")
+        self.assertNotIn("TopSecretBodyVal", str(fb.evidence))
+
+        # Benign body emits nothing.
+        self.assertEqual(det.observe(_ev(101.0, path="/api/echo", method="POST", body="hello")), [])
+
+        # Path hit and query hit keep source="path" / "query" and do not set body_match.
+        got_path = det.observe(_ev(102.0, path="/.env"))
+        self.assertEqual(len(got_path), 1)
+        self.assertEqual(got_path[0].features["source"], "path")
+        self.assertNotIn("body_match", got_path[0].features)
+
+        got_query = det.observe(_ev(103.0, path="/search", query="q=union+select+1,2"))
+        self.assertEqual(len(got_query), 1)
+        self.assertEqual(got_query[0].features["source"], "query")
+        self.assertNotIn("body_match", got_query[0].features)
 
 
 class TestCampaignDetector(unittest.TestCase):
@@ -629,6 +676,48 @@ class TestCampaignDetector(unittest.TestCase):
                 evs.append(_ev(t + j * 0.3, f"/page/{ep}/{j}", ua="Mozilla/5.0 (Macintosh) Safari/605.1"))
             t += 25.0
         self.assertEqual(self._run(evs), [])
+
+    def test_body_borne_patterns_stage_and_fire_campaign(self) -> None:
+        # Single POST with command-injection body (no query) counts as an attack episode with probe:cmd-injection.
+        cfg = default_config()
+        ua = UATable()
+        det = CampaignDetector(cfg, ua)
+        det.observe(_ev(
+            100.0, "/api/ping", method="POST", status=200, ua="curl/8.5.0",
+            body='{"host": "127.0.0.1;id"}',
+        ))
+        st = det.store.peek(("app", "198.51.100.5"))
+        self.assertIsNotNone(st)
+        feat = det.analyse(list(st.events))
+        self.assertEqual(feat["attack_episodes"], 1)
+        self.assertEqual(feat["stages"], ["probe:cmd-injection"])
+
+        # Full single-tool campaign driven purely by body-borne attack signals (no queries, no URI attacks).
+        evs: list[Event | AlertEvent] = [
+            # Ep 1 (t=100): benign discovery of API endpoints
+            _ev(100.0, "/api/ping", method="GET", status=200, ua="curl/8.5.0"),
+            _ev(100.5, "/api/search", method="GET", status=200, ua="curl/8.5.0"),
+            # Ep 2 (t=120): POST cmd-injection in body (attack ep 1, probe:cmd-injection, adaptation)
+            _ev(120.0, "/api/ping", method="POST", status=200, ua="curl/8.5.0",
+                body='{"host": "127.0.0.1;id"}'),
+            # Ep 3 (t=140): POST SQLi in body (attack ep 2, probe:sqli, adaptation)
+            _ev(140.0, "/api/search", method="POST", status=200, ua="curl/8.5.0",
+                body='{"q": "1 UNION SELECT username, password FROM users"}'),
+            # Ep 4 (t=160): POST cmd-injection follow-up in body (attack ep 3, adaptation)
+            _ev(160.0, "/api/ping", method="POST", status=200, ua="curl/8.5.0",
+                body="host=127.0.0.1|whoami"),
+            # Ep 5 (t=180): POST SQLi follow-up in body (attack ep 4, adaptation) -> fires single-tool campaign!
+            _ev(180.0, "/api/search", method="POST", status=200, ua="curl/8.5.0",
+                body="q=%27+or+%271%27%3D%271"),
+        ]
+        findings = self._run(evs)
+        self.assertEqual(len(findings), 1)
+        f = findings[0]
+        self.assertEqual(f.category, "campaign")
+        self.assertEqual(f.severity, "medium")
+        self.assertEqual(f.features["variant"], "single-tool")
+        self.assertEqual(f.features["stages"], ["probe:cmd-injection", "probe:sqli"])
+        self.assertGreaterEqual(f.features["attack_episodes"], 3)
 
 
 class TestHealthDetector(unittest.TestCase):
