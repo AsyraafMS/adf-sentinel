@@ -37,6 +37,8 @@ def _ev(
     ua: str = "curl/8.5.0",
     asset: str = "app",
     src: str = "203.0.113.50",
+    body: str = "",
+    headers: dict[str, str] | None = None,
 ) -> Event:
     return Event(
         ts=ts,
@@ -49,6 +51,8 @@ def _ev(
         status=status,
         bytes=nbytes,
         ua=ua,
+        body=body,
+        headers=dict(headers) if headers else {},
     )
 
 
@@ -130,6 +134,30 @@ class TestCveRulesLoading(unittest.TestCase):
         with self.assertRaises(ConfigError) as ctx:
             default_config(detect={"cve_rules_dir": "/nonexistent/aofw-cve-rules-dir"})
         self.assertTrue(any("cve_rules_dir" in e for e in ctx.exception.errors))
+
+    def test_body_and_header_regex_validation_and_missing_all_three_errors(self) -> None:
+        # Rule with none of pattern / body_regex / header_regex fails config validation.
+        with tempfile.TemporaryDirectory() as td:
+            with open(os.path.join(td, "no_regex.toml"), "w", encoding="utf-8") as fh:
+                fh.write('[[cve]]\nid = "CVE-2026-400000"\nname = "No Regex Rule"\n')
+            with self.assertRaises(CveRuleError):
+                load_cve_rules(td)
+            with self.assertRaises(ConfigError) as ctx:
+                default_config(detect={"cve_rules_dir": td})
+            self.assertTrue(any("body_regex" in e and "header_regex" in e for e in ctx.exception.errors))
+
+        # Invalid body_regex / header_regex syntax or empty strings fail validation.
+        _rules, errs = parse_cve_doc({
+            "cve": [
+                {"id": "CVE-2026-400001", "name": "Bad Body", "body_regex": "[unclosed"},
+                {"id": "CVE-2026-400002", "name": "Bad Header", "header_regex": "(unclosed"},
+                {"id": "CVE-2026-400003", "name": "Empty Body", "body_regex": ""},
+            ]
+        })
+        joined = " | ".join(errs)
+        self.assertIn("body_regex: invalid regex", joined)
+        self.assertIn("header_regex: invalid regex", joined)
+        self.assertIn("body_regex: expected a non-empty string", joined)
 
 
 class TestCveMatchingAndDetector(unittest.TestCase):
@@ -350,6 +378,65 @@ class TestCveMatchingAndDetector(unittest.TestCase):
         det_single = CveDetector(cfg, UATable(), kev=KevCache(loaded=False, path=""))
         f_both = det_single.observe(_ev(400.0, "/web.config", status=200, nbytes=2048, src="203.0.113.88"))
         self.assertEqual([f.category for f in f_both], ["attack-attempt", "vuln-confirmed"])
+
+    def test_body_regex_and_header_regex_matching_and_features(self) -> None:
+        rules, errs = parse_cve_doc({
+            "cve": [
+                {
+                    "id": "CVE-2026-500001",
+                    "name": "Body-Only Deserialization",
+                    "body_regex": r'"__type__"\s*:\s*"System\.Diagnostics',
+                },
+                {
+                    "id": "CVE-2026-500002",
+                    "name": "Header-Only Probe",
+                    "header_regex": r"^x-test:\s*evil-token\b",
+                },
+                {
+                    "id": "CVE-2026-500003",
+                    "name": "Multi-Surface Rule",
+                    "pattern": r"/vuln/multi",
+                    "body_regex": r"multi_body_sig",
+                    "header_regex": r"^x-multi:\s*trigger",
+                },
+            ]
+        })
+        self.assertEqual(errs, [])
+        det = CveDetector(default_config(), UATable(), rules=rules, kev=KevCache(loaded=False, path=""))
+
+        # Body-only rule must NOT match via path or query.
+        self.assertEqual(
+            det.observe(_ev(100.0, '/"__type__":"System.Diagnostics', query='x="__type__":"System.Diagnostics')),
+            [],
+        )
+        # Body-only rule matches via ev.body (case-insensitive) and annotates ev.cve + matched="body".
+        ev_body = _ev(101.0, "/api/rpc", method="POST", body='{"__TYPE__": "system.diagnostics.Process"}')
+        f_body = det.observe(ev_body)
+        self.assertEqual(len(f_body), 1)
+        self.assertEqual(ev_body.cve, "CVE-2026-500001")
+        self.assertEqual(f_body[0].features["cve"], "CVE-2026-500001")
+        self.assertEqual(f_body[0].features["matched"], "body")
+        self.assertIn("body_regex", f_body[0].features)
+        self.assertNotIn("pattern", f_body[0].features)
+
+        # Header-only rule must NOT match without matching header.
+        self.assertEqual(det.observe(_ev(102.0, "/x-test: evil-token", headers={"x-other": "evil-token"})), [])
+        # Header-only rule matches "x-test: ..." case-insensitively and sets matched="header".
+        ev_hdr = _ev(103.0, "/home", headers={"X-Test": "EVIL-TOKEN-123"})
+        f_hdr = det.observe(ev_hdr)
+        self.assertEqual(len(f_hdr), 1)
+        self.assertEqual(ev_hdr.cve, "CVE-2026-500002")
+        self.assertEqual(f_hdr[0].features["cve"], "CVE-2026-500002")
+        self.assertEqual(f_hdr[0].features["matched"], "header")
+        self.assertIn("header_regex", f_hdr[0].features)
+
+        # Multi-surface rule matches via any of pattern / body_regex / header_regex.
+        f_uri = det.observe(_ev(104.0, "/vuln/multi", src="203.0.113.61"))
+        self.assertEqual(f_uri[0].features["matched"], "uri")
+        f_mb = det.observe(_ev(105.0, "/normal", body="has multi_body_sig here", src="203.0.113.62"))
+        self.assertEqual(f_mb[0].features["matched"], "body")
+        f_mh = det.observe(_ev(106.0, "/normal", headers={"x-multi": "trigger"}, src="203.0.113.63"))
+        self.assertEqual(f_mh[0].features["matched"], "header")
 
 
 class TestCveCampaignStage(unittest.TestCase):
