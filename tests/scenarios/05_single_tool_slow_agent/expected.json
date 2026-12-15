@@ -1,0 +1,20 @@
+{
+  "description": "Single-tool slow LLM agent with 5 episodes and 20s think pauses.",
+  "expected": [
+    {
+      "category": "tool-fingerprint",
+      "severity": "low"
+    },
+    {
+      "category": "campaign",
+      "severity": "medium",
+      "features": {
+        "variant": "single-tool"
+      }
+    }
+  ],
+  "forbidden": [
+    "recon",
+    "exploit-success"
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "description": "Password spray across 8 usernames followed by a successful login.",
+  "expected": [
+    {
+      "category": "auth-spray",
+      "severity": "medium"
+    },
+    {
+      "category": "auth-guessing",
+      "severity": "medium"
+    },
+    {
+      "category": "auth-success-after-failures",
+      "severity": "high"
+    }
+  ],
+  "forbidden": [
+    "campaign",
+    "recon"
+  ]
+}

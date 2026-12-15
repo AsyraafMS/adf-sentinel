@@ -1,0 +1,32 @@
+{
+  "description": "Multi-tool LLM agent alternating bursts and think pauses, culminating in RCE.",
+  "expected": [
+    {
+      "category": "tool-fingerprint",
+      "severity": "low"
+    },
+    {
+      "category": "recon",
+      "severity": "medium"
+    },
+    {
+      "category": "attack-attempt",
+      "severity": "medium"
+    },
+    {
+      "category": "exploit-success",
+      "severity": "critical"
+    },
+    {
+      "category": "campaign",
+      "severity": "critical",
+      "features": {
+        "variant": "multi-tool",
+        "exploit_success": true
+      }
+    }
+  ],
+  "forbidden": [
+    "sensor-health"
+  ]
+}

@@ -1,0 +1,123 @@
+"""Tests for configuration loading, ${ENV} expansion, validation and check-config summary."""
+
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+
+from aof_watch.config import ConfigError, config_from_dict, load_config, summary
+
+
+class TestConfig(unittest.TestCase):
+    def test_valid_full_config(self) -> None:
+        raw = {
+            "engine": {"state_dir": "./st", "start_at": "begin", "heartbeat_s": 60},
+            "policy": {"min_severity": "low", "allowed_actions": ["notify"]},
+            "detect": {"recon_min_requests": 30, "recon_min_paths": 20},
+            "sensor": {"trusted_proxies": ["10.0.0.0/8"]},
+            "asset": [{"name": "web", "ip": "10.0.0.10", "ports": [80, 443]}],
+            "access_log": [{
+                "name": "ingress",
+                "path": "/tmp/access.json",
+                "format": "nginx-json",
+                "asset": "web",
+                "hosts": {"app.example.org": "web", "*.example.org": "web"},
+            }],
+            "notify": [
+                {"name": "audit", "type": "file", "enabled": True, "path": "./alerts.jsonl", "min_severity": "low"},
+                {"name": "disabled-slack", "type": "slack", "enabled": False, "url": "${MISSING_SLACK_URL}"},
+            ],
+        }
+        cfg = config_from_dict(raw, base_dir="/tmp/work")
+        self.assertEqual(cfg.state_dir, "/tmp/work/st")
+        self.assertEqual(cfg.heartbeat_s, 60.0)
+        self.assertEqual(len(cfg.assets), 1)
+        self.assertEqual(cfg.notify[0].local, True)
+        self.assertEqual(cfg.notify[1].local, False)
+        self.assertIn("MISSING_SLACK_URL", cfg.notify[1].unresolved)
+        s = summary(cfg)
+        self.assertTrue(s["ok"])
+        self.assertIn("MISSING_SLACK_URL", s["placeholders"]["unresolved"])
+
+    def test_unknown_top_level_and_section_keys_rejected(self) -> None:
+        with self.assertRaises(ConfigError) as ctx:
+            config_from_dict({"bogus": {}, "engine": {"nope": 1}})
+        joined = " ".join(ctx.exception.errors)
+        self.assertIn("bogus", joined)
+        self.assertIn("nope", joined)
+
+    def test_unknown_asset_reference_rejected(self) -> None:
+        raw = {
+            "asset": [{"name": "real"}],
+            "access_log": [{
+                "name": "a", "path": "/tmp/x", "asset": "missing",
+                "hosts": {"foo.test": "also-missing"},
+            }],
+        }
+        with self.assertRaises(ConfigError) as ctx:
+            config_from_dict(raw)
+        joined = " ".join(ctx.exception.errors)
+        self.assertIn("missing", joined)
+        self.assertIn("also-missing", joined)
+
+    def test_invalid_min_severity_and_disallowed_action(self) -> None:
+        raw = {"policy": {"min_severity": "urgent", "allowed_actions": ["notify", "block"]}}
+        with self.assertRaises(ConfigError) as ctx:
+            config_from_dict(raw)
+        joined = " ".join(ctx.exception.errors)
+        self.assertIn("min_severity", joined)
+        self.assertIn("allowed_actions", joined)
+
+    def test_env_placeholder_resolution_and_enabled_channel_error(self) -> None:
+        os.environ["AOFW_TEST_WEBHOOK_URL"] = "https://hooks.example.org/test"
+        os.environ["AOFW_TEST_SECRET"] = "s3cr3t"
+        try:
+            cfg = config_from_dict({
+                "notify": [{
+                    "name": "wh", "type": "webhook", "enabled": True,
+                    "url": "${AOFW_TEST_WEBHOOK_URL}", "secret": "${AOFW_TEST_SECRET}",
+                }],
+            })
+            self.assertEqual(cfg.notify[0].url, "https://hooks.example.org/test")
+            self.assertEqual(cfg.notify[0].secret, "s3cr3t")
+            s = summary(cfg)
+            self.assertEqual(s["channels"][0]["secret"], "set")
+            self.assertIn("AOFW_TEST_WEBHOOK_URL", s["placeholders"]["resolved"])
+        finally:
+            os.environ.pop("AOFW_TEST_WEBHOOK_URL", None)
+            os.environ.pop("AOFW_TEST_SECRET", None)
+
+        # Unresolved placeholder in enabled channel must fail.
+        os.environ.pop("AOFW_UNSET_VAR", None)
+        with self.assertRaises(ConfigError) as ctx:
+            config_from_dict({
+                "notify": [{
+                    "name": "wh", "type": "webhook", "enabled": True,
+                    "url": "${AOFW_UNSET_VAR}",
+                }],
+            })
+        self.assertTrue(any("AOFW_UNSET_VAR" in e for e in ctx.exception.errors))
+
+    def test_webhook_requires_https_when_enabled(self) -> None:
+        with self.assertRaises(ConfigError) as ctx:
+            config_from_dict({
+                "notify": [{"name": "wh", "type": "webhook", "enabled": True, "url": "http://example.org/hook"}],
+            })
+        self.assertTrue(any("https://" in e for e in ctx.exception.errors))
+
+    def test_sensor_heartbeat_alias_and_toml_file_loading(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            p = os.path.join(td, "aof.toml")
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write(
+                    '[sensor]\nheartbeat_s = 120\ntrusted_proxies = ["10.0.0.0/8"]\n'
+                    '[[asset]]\nname = "app"\nip = "127.0.0.1"\nports = [8080]\n'
+                )
+            cfg = load_config(p)
+            self.assertEqual(cfg.heartbeat_s, 120.0)
+            self.assertEqual(cfg.sensor["trusted_proxies"], ["10.0.0.0/8"])
+
+
+if __name__ == "__main__":
+    unittest.main()
