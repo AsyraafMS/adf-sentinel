@@ -232,6 +232,21 @@ class LivenessEvent:
     kind = "liveness"
 
 
+CATEGORIES: tuple[str, ...] = (
+    "tool-fingerprint",
+    "recon",
+    "automation",
+    "auth-guessing",
+    "auth-spray",
+    "auth-success-after-failures",
+    "attack-attempt",
+    "signature",
+    "vuln-confirmed",
+    "exploit-success",
+    "campaign",
+    "sensor-health",
+    "brand-impersonation",
+)
 ATTACK_CATEGORIES = frozenset({"attack-attempt", "vuln-confirmed", "exploit-success"})
 
 

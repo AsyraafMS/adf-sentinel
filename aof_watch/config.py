@@ -52,6 +52,15 @@ DETECT_DEFAULTS: dict[str, Any] = {
     "recon_window_s": 60.0,
     "recon_min_requests": 60,
     "recon_min_paths": 40,
+    "distributed_window_s": 300.0,
+    "distributed_min_sources": 3,
+    "distributed_min_paths": 5,
+    "automation_window_s": 60.0,
+    "automation_min_requests": 25,
+    "automation_static_extensions": [
+        ".css", ".js", ".png", ".jpg", ".jpeg", ".gif",
+        ".svg", ".ico", ".woff", ".woff2", ".ttf", ".map", ".webp",
+    ],
     "auth_window_s": 300.0,
     "auth_min_failures": 10,
     "auth_min_usernames": 5,
@@ -406,14 +415,42 @@ def config_from_dict(raw: dict[str, Any], base_dir: str = ".", source_path: str 
         errors.append(f"detect.auth_paths: invalid regex ({exc})")
     for k in ("auth_fail_statuses", "auth_success_statuses"):
         detect[k] = _int_list(f"detect.{k}", detect[k], errors, 100, 599)
-    for k in ("recon_window_s", "auth_window_s", "campaign_window_s", "campaign_gap_s"):
+    for k in ("recon_window_s", "distributed_window_s", "automation_window_s",
+              "auth_window_s", "campaign_window_s", "campaign_gap_s"):
         if detect[k] <= 0:
             errors.append(f"detect.{k}: must be > 0")
-    for k in ("recon_min_requests", "recon_min_paths", "auth_min_failures", "auth_min_usernames",
+    if detect["distributed_min_sources"] < 2:
+        errors.append("detect.distributed_min_sources: must be >= 2")
+    for k in ("recon_min_requests", "recon_min_paths", "distributed_min_paths",
+              "automation_min_requests", "auth_min_failures", "auth_min_usernames",
               "auth_success_after_failures", "campaign_min_episodes", "campaign_min_tools",
               "campaign_single_tool_min_episodes", "campaign_min_stages", "campaign_stage_enum_paths"):
         if detect[k] < 1:
             errors.append(f"detect.{k}: must be >= 1")
+    raw_exts = detect["automation_static_extensions"]
+    if not raw_exts:
+        errors.append("detect.automation_static_extensions: must be a non-empty list")
+    else:
+        norm_exts: list[str] = []
+        seen_exts: set[str] = set()
+        for item in raw_exts:
+            if (
+                not isinstance(item, str)
+                or len(item) < 2
+                or not item.startswith(".")
+                or any(ch.isspace() for ch in item)
+            ):
+                errors.append(
+                    f"detect.automation_static_extensions: invalid extension {item!r} "
+                    "(expected string starting with '.')"
+                )
+                continue
+            ext = item.lower()
+            if ext not in seen_exts:
+                seen_exts.add(ext)
+                norm_exts.append(ext)
+        if norm_exts:
+            detect["automation_static_extensions"] = norm_exts
     for k in ("campaign_min_confidence", "campaign_enum_4xx_ratio"):
         if not 0.0 <= detect[k] <= 1.0:
             errors.append(f"detect.{k}: must be in 0.0..1.0")
