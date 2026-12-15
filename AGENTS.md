@@ -1,0 +1,52 @@
+# AGENTS.md — Contributor & Coding-Agent Conventions
+
+This repository contains **AOF Watch**, a standard-library-only Python 3.11+ security detector. Coding agents and human contributors must follow these rules.
+
+## Hard engineering constraints
+
+1. **Standard library only**: Python ≥ 3.11 stdlib (`tomllib`, `json`, `re`, `hashlib`, `hmac`, `urllib.request`, `threading`, `queue`, `dataclasses`, `datetime`, `ipaddress`, `gzip`, `argparse`, `unittest`). Do **not** add third-party packages or `requirements.txt` / `pyproject.toml` runtime dependencies.
+2. **Forbidden primitives**: never use `subprocess`, `eval`, `exec`, `os.system`, or dynamic `importlib` loading. No network I/O outside `aof_watch/notify/channels.py`.
+3. **Notify-only (Phase 1)**: `policy.allowed_actions` is strictly intersected with `{"notify"}`. Never emit or execute blocking actions.
+4. **Never crash on untrusted input**: malformed JSON, truncated lines, hostile Unicode, oversized lines, or invalid timestamps must be counted and skipped — never fatal.
+5. **Event time, not wall clock**: detectors must derive every window, cooldown, and feature from event timestamps (`ev.ts`), so `replay` stays deterministic.
+6. **Redact and sanitise before output**: every attacker-controlled string in alerts passes through `aof_watch.redact.redact()` and `aof_watch.model.sanitise_tree()`.
+
+## Code style & structure
+
+- Use `from __future__ import annotations`, clear type hints, and concise module/class docstrings.
+- Keep modules focused and **under 700 lines**.
+- All configuration defaults live centrally in `aof_watch/config.py` (`*_DEFAULTS` dicts). Never scatter fallback defaults across detectors or channels.
+- Do **not** commit directly to `main`; always work on a feature branch (e.g. `feat/...`, `fix/...`).
+- Do **not** edit `LICENSE` without explicit maintainer approval.
+
+## How to extend AOF Watch
+
+### Adding a detector
+1. Create `aof_watch/detectors/<name>.py` subclassing `Detector` (`aof_watch/detectors/base.py`) and decorate it with `@register`.
+2. Use bounded state (`EntityStore` and `Cooldown` from `aof_watch/state.py`), implement `prune(now)`, `snapshot()`, and `restore(snap)`.
+3. Import the module in `aof_watch/detectors/__init__.py` and insert its name into `ORDER` in `aof_watch/detectors/base.py`.
+4. Add unit tests (below-threshold, threshold, and negative controls) in `tests/test_detectors.py` and, where appropriate, a labelled scenario in `tests/scenarios/`.
+
+### Adding a config key
+1. Add the key and its default value to the relevant `*_DEFAULTS` dict in `aof_watch/config.py`.
+2. Add range/type validation in `config_from_dict()` (`_section` automatically rejects unknown keys and enforces types from the default).
+3. Update `examples/aof-watch.toml`, `README.md`, and `tests/test_config.py`.
+
+### Adding a notification channel
+1. Add the type name to `NOTIFY_TYPES` (and `LOCAL_CHANNEL_TYPES` if it should keep delivering when the kill switch is active) in `aof_watch/config.py`, plus any config validation.
+2. Subclass `Channel` in `aof_watch/notify/channels.py` and wire it into `build_channels()`.
+3. Enforce HTTPS-only and no-redirect (`_NoRedirect`) for any network channel, raise `DeliveryError` on failure so `Outbox` retries with backoff, and add unit tests in `tests/test_notify.py`.
+
+## Verification commands
+
+Run all of these before finishing any change:
+
+```bash
+python3 -m compileall -q aof_watch tests
+python3 -m unittest discover -s tests -t . -v
+python3 -m aof_watch eval
+python3 -m aof_watch replay -c examples/aof-watch.toml examples/nginx-access.log --no-notify
+python3 -m aof_watch --help
+```
+
+Every unit test must pass and `aof_watch eval` must exit `0` with no regressions on the scenario corpus.
