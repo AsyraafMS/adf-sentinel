@@ -17,10 +17,10 @@ from aof_watch.model import AlertEvent, Event, LivenessEvent
 
 def _ev(ts: float, path: str = "/", status: int = 200, ua: str = "Mozilla/5.0 Chrome/120.0",
         method: str = "GET", src: str = "198.51.100.5", user: str = "", location: str = "",
-        query: str = "") -> Event:
+        query: str = "", nbytes: int = 512) -> Event:
     return Event(
         ts=ts, asset="app", src=src, method=method, path=path, query=query, status=status,
-        ua=ua, user=user, location=location, entity=src,
+        ua=ua, bytes=nbytes, user=user, location=location, entity=src,
     )
 
 
@@ -262,10 +262,11 @@ class TestCampaignDetector(unittest.TestCase):
             # Episode 1: curl recon
             _ev(100.0, "/robots.txt", ua="curl/8.4.0"),
             _ev(100.5, "/sitemap.xml", ua="curl/8.4.0"),
-            # 15s think pause -> Episode 2: ffuf enumeration (10 distinct paths -> enum stage)
-            *[_ev(115.5 + i * 0.3, f"/admin/{i}", status=404, ua="Fuzz Faster U Fool v2.1") for i in range(10)],
-            # 20s think pause -> Episode 3: nuclei probing /.env (probe stage) -> triggers campaign high!
-            _ev(138.5, "/.env", status=403, ua="Nuclei - Open-source project"),
+            # 15s think pause -> Episode 2: ffuf enumeration (9x 404 + 1x 200 revealed -> enum stage)
+            _ev(115.5, "/admin/0", status=200, ua="Fuzz Faster U Fool v2.1"),
+            *[_ev(115.5 + i * 0.3, f"/admin/{i}", status=404, ua="Fuzz Faster U Fool v2.1") for i in range(1, 10)],
+            # 20s think pause -> Episode 3: nuclei pivots onto revealed /admin/0 (probe + adaptation) -> fires high!
+            _ev(138.5, "/admin/0/.env", status=403, ua="Nuclei - Open-source project"),
             # 18s think pause -> Episode 4: exploit-success (impact stage) -> escalates to critical!
             AlertEvent(ts=156.5, asset="app", src="198.51.100.5", entity="198.51.100.5",
                        signature="RCE output", signature_id=9100003,
@@ -281,9 +282,14 @@ class TestCampaignDetector(unittest.TestCase):
         self.assertIn("stages: enum, probe:sensitive-file", findings[0].title)
         self.assertGreaterEqual(findings[0].features["confidence"], 0.65)
         self.assertLessEqual(findings[0].features["confidence"], 1.0)
+        self.assertEqual(findings[0].features["adaptation"], 0.33)
+        self.assertEqual(findings[0].features["adaptation_hits"], 1)
         self.assertEqual(
             set(findings[0].features["confidence_parts"]),
-            {"episodes", "attack_episodes", "tool_diversity", "think_time_pauses", "exploit_success"},
+            {
+                "episodes", "attack_episodes", "tool_diversity", "think_time_pauses",
+                "exploit_success", "stages", "adaptation",
+            },
         )
         self.assertEqual(findings[-1].severity, "critical")
         self.assertTrue(findings[-1].features["exploit_success"])
@@ -319,12 +325,12 @@ class TestCampaignDetector(unittest.TestCase):
         for j in range(6):
             evs.append(_ev(t + j * 0.05, f"/f/0/{j}", ua="curl/8.4.0"))
         t += 5.5
-        for j in range(10):  # 10 distinct paths -> enum stage
-            evs.append(_ev(t + j * 0.05, f"/f/1/{j}", ua="Fuzz Faster U Fool v2.1"))
+        for j in range(10):  # 10 distinct paths, 90% 404 + /f/1/0 revealed (200) -> enum stage
+            evs.append(_ev(t + j * 0.05, f"/f/1/{j}", status=200 if j == 0 else 404, ua="Fuzz Faster U Fool v2.1"))
         t += 6.0  # 5.5s pause after ep 1 ends at t-0.5
         for j in range(6):
-            path = "/.env" if j == 0 else f"/f/2/{j}"  # probe stage
-            evs.append(_ev(t + j * 0.05, path, ua="Nuclei/3.1"))
+            path = "/f/1/0/.env" if j == 0 else f"/f/2/{j}"  # probe stage + prefix adaptation on /f/1/0
+            evs.append(_ev(t + j * 0.05, path, status=404, ua="Nuclei/3.1"))
         findings = self._run(evs)
         self.assertTrue(any(f.category == "campaign" and f.severity == "high" for f in findings))
         self.assertLess(findings[0].features["episode_gap_s"], 8.0)
@@ -361,9 +367,9 @@ class TestCampaignDetector(unittest.TestCase):
         # Access-log-only curl agent with no offensive UA and no Suricata alerts.
         evs: list[Event | AlertEvent] = []
         t = 100.0
-        # Ep 1: 10 pages (enum)
+        # Ep 1: 10 missing paths (404-heavy sweep -> enum)
         for i in range(10):
-            evs.append(_ev(t + i * 0.2, f"/p/{i}", ua="curl/8.5.0"))
+            evs.append(_ev(t + i * 0.2, f"/p/{i}", status=404, ua="curl/8.5.0"))
         t += 15.0
         # Ep 2: cmd injection (probe, attack ep 1)
         evs.append(_ev(t, "/ping", query="host=127.0.0.1;id", status=400, ua="curl/8.5.0"))
@@ -541,7 +547,8 @@ class TestCampaignDetector(unittest.TestCase):
         self.assertEqual(self._run(evs), [])
 
     def test_negative_control_below_min_confidence(self) -> None:
-        # 3 episodes, 2 attack episodes, 2 tools, 2 stages (enum, probe), think_time=1.0 -> confidence = 0.64 < 0.65.
+        # 3 episodes, 2 attack episodes, 2 tools, 2 stages (enum, probe), think_time=1.0,
+        # no adaptation -> confidence = 0.59 < 0.65.
         evs = [
             _ev(100.0, "/home", ua="curl/8.5.0"),
             *[_ev(120.0 + i * 0.3, f"/dir/{i}", status=404, ua="Fuzz Faster U Fool v2.1") for i in range(10)],
