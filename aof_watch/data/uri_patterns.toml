@@ -1,0 +1,115 @@
+# URI attack-pattern table for the patterns detector and campaign probe-stage signal.
+#
+# All patterns are compiled case-insensitively (re.IGNORECASE) and matched against the
+# raw and percent-decoded (up to 2 passes) request path and query string.
+#
+# Classes:
+#   traversal      — directory traversal sequences (../, %2e%2e, ..%2f, ...)
+#   sensitive-file — direct access to sensitive host or repo files (.env, /etc/passwd, ...)
+#   null-byte      — embedded NUL byte (%00 / double-encoded %2500)
+#   sqli           — SQL injection clauses and timing functions
+#   cmd-injection  — shell metacharacters followed by common OS commands
+#   xss            — script tags, onerror handlers, javascript: URIs
+#   ssti-jndi      — server-side template arithmetic / object access and JNDI lookups
+
+# ----------------------------------------------------------------- traversal
+[[pattern]]
+name = "dotdot-slash"
+class = "traversal"
+pattern = '\.\.(?:/|\\)'
+
+[[pattern]]
+name = "encoded-dotdot"
+class = "traversal"
+pattern = '%2e%2e(?:%2f|%5c|/|\\)?'
+
+[[pattern]]
+name = "dotdot-encoded-slash"
+class = "traversal"
+pattern = '\.\.(?:%2f|%5c)'
+
+# ------------------------------------------------------------ sensitive-file
+[[pattern]]
+name = "etc-passwd-shadow"
+class = "sensitive-file"
+pattern = '(?:^|[/\\=])etc[/\\](?:passwd|shadow)\b'
+
+[[pattern]]
+name = "dotenv-file"
+class = "sensitive-file"
+pattern = '(?:^|[/\\=])\.env(?:\.[a-z0-9_-]+|~)?(?=$|[/?&#\s])'
+
+[[pattern]]
+name = "git-config"
+class = "sensitive-file"
+pattern = '(?:^|[/\\=])\.git[/\\](?:config|head|index|logs/head)\b'
+
+[[pattern]]
+name = "proc-self-environ"
+class = "sensitive-file"
+pattern = '(?:^|[/\\=])proc[/\\](?:self|\d+)[/\\](?:environ|cmdline|maps|status)\b'
+
+[[pattern]]
+name = "win-ini"
+class = "sensitive-file"
+pattern = '(?:^|[/\\=])(?:win|boot)\.ini(?=$|[/?&#\s])'
+
+# ----------------------------------------------------------------- null-byte
+[[pattern]]
+name = "null-byte"
+class = "null-byte"
+pattern = '\x00|%00'
+
+# ---------------------------------------------------------------------- sqli
+[[pattern]]
+name = "sqli-union-select"
+class = "sqli"
+pattern = '\bunion(?:\s+|/\*[^*]*\*/)+(?:all(?:\s+|/\*[^*]*\*/)+)?select\b'
+
+[[pattern]]
+name = "sqli-tautology"
+class = "sqli"
+pattern = "(?:['\"]\\s*|\\b\\d+\\s+)or\\s+(?:'([^']{1,16})'\\s*=\\s*'\\1|\"([^\"]{1,16})\"\\s*=\\s*\"\\2|(\\d{1,8})\\s*=\\s*\\3\\b|true\\b)"
+
+[[pattern]]
+name = "sqli-time-based"
+class = "sqli"
+pattern = '\b(?:(?:pg_)?sleep|benchmark)\s*\(|\bwaitfor\s+delay\b'
+
+# ------------------------------------------------------------- cmd-injection
+[[pattern]]
+name = "cmd-injection"
+class = "cmd-injection"
+pattern = '(?:;|\|\|?|&&|\$\(|`)\s*(?:(?:/usr)?/s?bin/(?:sh|bash)\b|(?:(?:/usr)?(?:/s?bin)?/)?(?:(?:id(?!\s*=)|whoami|uname|bash)\b|(?:cat|ping|curl|wget|nc|sh)(?:\s+|\$\{ifs\}|<)|ls(?:\s+|$|[)|`;#&])))'
+
+# ----------------------------------------------------------------------- xss
+[[pattern]]
+name = "xss-script-tag"
+class = "xss"
+pattern = '<\s*/?\s*script\b'
+
+[[pattern]]
+name = "xss-onerror"
+class = "xss"
+pattern = '\bonerror\s*='
+
+[[pattern]]
+name = "xss-event-attr"
+class = "xss"
+pattern = '<[^>]+\bon(?:load|click|mouseover|focus)\s*='
+
+[[pattern]]
+name = "xss-javascript-uri"
+class = "xss"
+pattern = '\bjavascript\s*:'
+
+# ----------------------------------------------------------------- ssti-jndi
+[[pattern]]
+name = "ssti-template-expr"
+class = "ssti-jndi"
+pattern = "\\{\\{\\s*(?:\\d+\\s*[*+\\-/]\\s*(?:\\d+|['\"]\\d+['\"])|['\"][^'\"]{1,32}['\"]\\s*\\*\\s*\\d+|(?:config|self|request|lipsum|cycler|joiner|namespace)\\b[^}]{0,80})\\s*\\}\\}"
+
+[[pattern]]
+name = "jndi-lookup"
+class = "ssti-jndi"
+pattern = '\$\{\s*(?:jndi\s*:|\$\{(?:lower|upper):)'
