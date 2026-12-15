@@ -10,6 +10,7 @@ import time
 from typing import Any, Sequence
 
 from aof_watch import __version__
+from aof_watch.brandwatch.runner import BrandwatchError, DEFAULT_RESCAN_DAYS, run_brandwatch
 from aof_watch.config import ENGINE_DEFAULTS, Config, ConfigError, load_config, summary as config_summary
 from aof_watch.dashboard.server import run_server
 from aof_watch.detectors.cve import CveRuleError, load_cve_rules
@@ -239,6 +240,37 @@ def _cmd_cve_list(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_brandwatch(args: argparse.Namespace) -> int:
+    cfg = _load_or_exit(args.config)
+    if cfg is None:
+        return 2
+    domains_override: list[str] | None = None
+    if args.domains is not None:
+        domains_override = [d.strip() for d in args.domains.split(",") if d.strip()]
+    progress = None if (args.json or args.no_notify) else sys.stderr
+    try:
+        res = run_brandwatch(
+            cfg,
+            domains=domains_override,
+            max_candidates=args.max_candidates,
+            notify=not args.no_notify,
+            rescan_days=args.rescan_days,
+            timeout_s=args.timeout_s,
+            progress_stream=progress,
+        )
+    except BrandwatchError as exc:
+        _print_json({"ok": False, "error": str(exc)}, stream=sys.stderr)
+        return 2
+    if args.no_notify:
+        for alert in res.alerts:
+            sys.stdout.write(json.dumps(alert, sort_keys=True) + "\n")
+        sys.stdout.flush()
+        _print_json(res.summary(), stream=sys.stderr)
+    else:
+        _print_json(res.summary(), stream=sys.stdout)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="aof_watch",
@@ -307,6 +339,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_cve_list.add_argument("-c", "--config", default=None,
                             help="Optional path to TOML configuration file.")
     p_cve_list.set_defaults(func=_cmd_cve_list)
+
+    p_bw = sub.add_parser("brandwatch", help="Scan for lookalike/phishing domains impersonating protected brands.")
+    p_bw.add_argument("-c", "--config", required=True, help="Path to TOML configuration file.")
+    p_bw.add_argument("--domains", default=None,
+                      help="Comma-separated protected brand domains (overrides [brandwatch].domains).")
+    p_bw.add_argument("--max-candidates", type=int, default=None,
+                      help="Maximum generated candidates to check (1..5000; overrides config).")
+    p_bw.add_argument("--no-notify", action="store_true",
+                      help="Write emitted alerts as JSONL to stdout instead of delivering to channels.")
+    p_bw.add_argument("--json", action="store_true",
+                      help="Machine-only JSON output (suppress progress lines).")
+    p_bw.add_argument("--rescan-days", type=float, default=DEFAULT_RESCAN_DAYS,
+                      help=f"Days before re-alerting unchanged lookalikes (default: {int(DEFAULT_RESCAN_DAYS)}; 0 forces rescan).")
+    p_bw.add_argument("--timeout-s", type=float, default=None,
+                      help="Per-network-operation timeout in seconds (overrides config).")
+    p_bw.set_defaults(func=_cmd_brandwatch)
 
     return parser
 

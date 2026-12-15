@@ -15,6 +15,7 @@ import tomllib
 from dataclasses import dataclass, field
 from typing import Any
 
+from aof_watch.brandwatch.candidates import is_valid_domain, is_valid_label, normalize_domain
 from aof_watch.detectors.cve import CveRuleError, load_cve_rules, validate_tags
 from aof_watch.kev import load_kev_cache, resolve_kev_path
 from aof_watch.model import SEVERITIES, is_severity
@@ -85,8 +86,17 @@ NOTIFY_DEFAULTS: dict[str, Any] = {
     "name": None, "type": None, "enabled": True, "min_severity": "medium", "categories": [],
     "timeout_s": 5.0, "retries": 3, "backoff_s": 1.0, "path": "", "url": "", "secret": "",
 }
+BRANDWATCH_DEFAULTS: dict[str, Any] = {
+    "domains": [],
+    "keywords": ["login", "secure", "verify", "support", "account", "update", "signin"],
+    "tlds": ["com", "net", "org", "co", "io", "my", "xyz", "top", "info", "online", "site", "click"],
+    "max_candidates": 500,
+    "state_file": "",
+    "timeout_s": 5.0,
+    "http_max_bytes": 200_000,
+}
 
-TOP_LEVEL = {"engine", "policy", "detect", "sensor", "asset", "access_log", "notify"}
+TOP_LEVEL = {"engine", "policy", "detect", "sensor", "asset", "access_log", "notify", "brandwatch"}
 ACCESS_FORMATS = ("nginx-json", "envoy-json", "json")
 NOTIFY_TYPES = ("file", "stdout", "webhook", "slack")
 FIELD_NAMES = ("ts", "src", "xff", "method", "uri", "path", "query", "status", "ua", "host",
@@ -149,6 +159,9 @@ class Config:
     placeholders_resolved: list[str] = field(default_factory=list)
     placeholders_unresolved: list[str] = field(default_factory=list)
     cve_rules: list[Any] | None = None
+    brandwatch: dict[str, Any] = field(default_factory=lambda: {
+        k: (list(v) if isinstance(v, list) else v) for k, v in BRANDWATCH_DEFAULTS.items()
+    })
 
     def asset(self, name: str) -> AssetCfg | None:
         for a in self.assets:
@@ -281,6 +294,70 @@ def _int_list(where: str, values: list[Any], errors: list[str], lo: int, hi: int
     return out
 
 
+def resolve_brandwatch_state_path(state_file: str, state_dir: str) -> str:
+    """Return the effective brandwatch state path (configured override or ``state_dir/brandwatch.json``)."""
+    return state_file if state_file else os.path.join(state_dir, "brandwatch.json")
+
+
+def _validate_brandwatch(raw: Any, base_dir: str, errors: list[str]) -> dict[str, Any]:
+    bw = _section(raw, "brandwatch", BRANDWATCH_DEFAULTS, errors)
+
+    norm_domains: list[str] = []
+    seen_domains: set[str] = set()
+    for item in bw["domains"]:
+        if not isinstance(item, str):
+            errors.append(f"brandwatch.domains: expected string hostname, got {item!r}")
+            continue
+        dom = normalize_domain(item)
+        if not is_valid_domain(dom):
+            errors.append(f"brandwatch.domains: invalid hostname {item!r} (need lowercase DNS name with 2+ labels)")
+            continue
+        if dom not in seen_domains:
+            seen_domains.add(dom)
+            norm_domains.append(dom)
+    bw["domains"] = norm_domains
+
+    norm_keywords: list[str] = []
+    seen_kw: set[str] = set()
+    for item in bw["keywords"]:
+        if not isinstance(item, str):
+            errors.append(f"brandwatch.keywords: expected string, got {item!r}")
+            continue
+        kw = item.strip().lower()
+        if not kw or not is_valid_label(kw):
+            errors.append(f"brandwatch.keywords: invalid keyword token {item!r}")
+            continue
+        if kw not in seen_kw:
+            seen_kw.add(kw)
+            norm_keywords.append(kw)
+    bw["keywords"] = norm_keywords
+
+    norm_tlds: list[str] = []
+    seen_tld: set[str] = set()
+    for item in bw["tlds"]:
+        if not isinstance(item, str):
+            errors.append(f"brandwatch.tlds: expected string, got {item!r}")
+            continue
+        tld = item.strip().lower().strip(".")
+        parts = tld.split(".") if tld else []
+        if not parts or not all(is_valid_label(p) for p in parts) or parts[-1].isdigit():
+            errors.append(f"brandwatch.tlds: invalid TLD {item!r}")
+            continue
+        if tld not in seen_tld:
+            seen_tld.add(tld)
+            norm_tlds.append(tld)
+    bw["tlds"] = norm_tlds
+
+    if not 1 <= bw["max_candidates"] <= 5000:
+        errors.append("brandwatch.max_candidates: must be in 1..5000")
+    if bw["timeout_s"] <= 0:
+        errors.append("brandwatch.timeout_s: must be > 0")
+    if bw["http_max_bytes"] < 1:
+        errors.append("brandwatch.http_max_bytes: must be >= 1")
+    bw["state_file"] = _resolve_path(base_dir, bw["state_file"])
+    return bw
+
+
 def config_from_dict(raw: dict[str, Any], base_dir: str = ".", source_path: str = "") -> Config:
     """Validate a parsed TOML document and return a :class:`Config` (or raise ConfigError)."""
     errors: list[str] = []
@@ -297,6 +374,7 @@ def config_from_dict(raw: dict[str, Any], base_dir: str = ".", source_path: str 
     policy = _section(raw.get("policy"), "policy", POLICY_DEFAULTS, errors)
     detect = _section(raw.get("detect"), "detect", DETECT_DEFAULTS, errors)
     sensor = _section(raw.get("sensor"), "sensor", SENSOR_DEFAULTS, errors)
+    brandwatch = _validate_brandwatch(raw.get("brandwatch"), base_dir, errors)
 
     if sensor.get("heartbeat_s") is not None:
         engine["heartbeat_s"] = float(sensor["heartbeat_s"])
@@ -440,7 +518,7 @@ def config_from_dict(raw: dict[str, Any], base_dir: str = ".", source_path: str 
     return Config(engine=engine, policy=policy, detect=detect, sensor=sensor, assets=assets,
                   access_logs=logs, notify=channels, base_dir=base_dir, source_path=source_path,
                   placeholders_resolved=resolved, placeholders_unresolved=unresolved,
-                  cve_rules=cve_rules)
+                  cve_rules=cve_rules, brandwatch=brandwatch)
 
 
 def load_config(path: str) -> Config:
@@ -503,4 +581,7 @@ def summary(cfg: Config) -> dict[str, Any]:
         },
         "cve_rules": cve_count,
         "kev_loaded": kev.loaded,
+        "brandwatch": cfg.brandwatch,
+        "brandwatch_domains": len(cfg.brandwatch["domains"]),
+        "brandwatch_candidates_cap": cfg.brandwatch["max_candidates"],
     }
