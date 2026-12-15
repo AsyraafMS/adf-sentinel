@@ -1,0 +1,17 @@
+{
+  "description": "Two-burst ffuf + nmap scanner: recon and tool fingerprints, not an agent campaign.",
+  "expected": [
+    {
+      "category": "tool-fingerprint",
+      "severity": "low"
+    },
+    {
+      "category": "recon",
+      "severity": "medium"
+    }
+  ],
+  "forbidden": [
+    "campaign",
+    "exploit-success"
+  ]
+}

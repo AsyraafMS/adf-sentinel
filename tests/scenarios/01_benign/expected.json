@@ -1,0 +1,15 @@
+{
+  "description": "Normal browsers, search crawler, uptime monitor and CI checks -> no alerts.",
+  "expected": [],
+  "forbidden": [
+    "tool-fingerprint",
+    "recon",
+    "auth-guessing",
+    "auth-spray",
+    "auth-success-after-failures",
+    "campaign",
+    "attack-attempt",
+    "vuln-confirmed",
+    "exploit-success"
+  ]
+}
