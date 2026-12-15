@@ -1,0 +1,15 @@
+{
+  "description": "Single API client issuing 30 JSON requests across distinct endpoints with zero static asset fetches: low automation alert expected, no campaign or recon.",
+  "expected": [
+    {
+      "category": "automation",
+      "severity": "low"
+    }
+  ],
+  "forbidden": [
+    "campaign",
+    "recon",
+    "tool-fingerprint",
+    "attack-attempt"
+  ]
+}
