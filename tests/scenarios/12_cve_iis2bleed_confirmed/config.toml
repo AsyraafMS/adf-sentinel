@@ -1,0 +1,14 @@
+[policy]
+kill_switch_file = ""
+
+[[asset]]
+name = "app"
+ip = "10.0.0.10"
+ports = [80, 443]
+tags = ["iis", "aspnet"]
+
+[[access_log]]
+name = "ingress"
+path = "input.jsonl"
+format = "nginx-json"
+asset = "app"

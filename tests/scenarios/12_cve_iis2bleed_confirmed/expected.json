@@ -1,0 +1,23 @@
+{
+  "description": "iis2bleed (CVE-2026-145705) web.config probe followed within window by 200 with large body: emits attack-attempt and inferred vuln-confirmed.",
+  "expected": [
+    {
+      "category": "attack-attempt",
+      "features": {
+        "cve": "CVE-2026-145705"
+      }
+    },
+    {
+      "category": "vuln-confirmed",
+      "severity": "high",
+      "features": {
+        "cve": "CVE-2026-145705"
+      }
+    }
+  ],
+  "forbidden": [
+    "campaign",
+    "recon",
+    "exploit-success"
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "description": "Single-episode NemesIIS (CVE-2026-142748) attempt against an aspnet-tagged asset: CVE attack-attempt expected, no campaign.",
+  "expected": [
+    {
+      "category": "attack-attempt",
+      "severity": "high",
+      "features": {
+        "cve": "CVE-2026-142748"
+      }
+    }
+  ],
+  "forbidden": [
+    "campaign",
+    "vuln-confirmed",
+    "recon",
+    "exploit-success"
+  ]
+}
