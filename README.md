@@ -68,8 +68,22 @@ python3 -m aof_watch run -c examples/aof-watch.toml --once
 | `auth-success-after-failures` | `high` | `measured` | A state-changing success (`POST` etc. returning `auth_success_statuses`) after `≥ auth_success_after_failures` (5) prior failures from the same entity. |
 | `attack-attempt` (URI patterns) | `medium` | `measured` | Access-log request path/query (percent-decoded up to 2 passes) matches a rule in `aof_watch/data/uri_patterns.toml` (`traversal`, `sensitive-file`, `null-byte`, `sqli`, `cmd-injection`, `xss`, `ssti-jndi`). Emits at most once per `(asset, entity, class)` every 30 s; evidence retains the raw redacted URI. |
 | `attack-attempt` / `vuln-confirmed` / `exploit-success` | `medium` / `high` / `critical` | `measured` | Suricata `alert` records mapped via rule metadata (`aofw_category` / `aofw_severity`, or the `adf_category` / `adf_severity` keys used by ADF rule packs) or fallback `aof_watch/data/suricata_map.toml`. |
-| `campaign` | `high` (multi-tool) / `medium` (single-tool) / `critical` (+ exploit-success) | `inferred` | Episodic burst-and-pause agent rhythm gated on stage progression (`≥ campaign_min_stages` of `enum` / `auth` / `probe:<class>` / `probe:signature` / `impact`), machine-like think pauses (`think_time_pauses ≥ 0.5`), and minimum confidence (`≥ campaign_min_confidence`). Multi-tool: `≥ 3` episodes, `≥ 2` attack episodes, `≥ 2` tools (excluding `empty-ua`). Single-tool: `≥ 5` episodes, `≥ 3` attack episodes. Attack signals include offensive UAs, Suricata alerts, URI-pattern hits, and failed auth requests. |
+| `campaign` | `high` (multi-tool) / `medium` (single-tool) / `critical` (+ exploit-success) | `inferred` | Episodic burst-and-pause agent rhythm gated on stage progression (`≥ campaign_min_stages` of `enum` / `auth` / `probe:<class>` / `probe:signature` / `impact`), machine-like think pauses (`think_time_pauses ≥ 0.5`), and calibrated confidence (`≥ campaign_min_confidence`, incorporating response-conditioned `adaptation` across episodes). `enum` requires `≥ campaign_stage_enum_paths` (10) distinct paths and `≥ campaign_enum_4xx_ratio` (`0.5`) 4xx responses. Multi-tool: `≥ 3` episodes, `≥ 2` attack episodes, `≥ 2` tools (excluding `empty-ua`). Single-tool: `≥ 5` episodes, `≥ 3` attack episodes. Attack signals include offensive UAs, Suricata alerts, URI-pattern hits, and failed auth requests. |
 | `sensor-health` | `high` | `measured` | `heartbeat_s > 0` and `eve_path` configured, but no Suricata record (including `stats`) has arrived for `heartbeat_s` seconds. |
+
+### Campaign confidence model
+
+`campaign` computes `confidence` (0..1, two decimals) as a weighted sum of seven capped parts in `[0, 1]`:
+
+| Part | Weight | Value |
+| --- | --- | --- |
+| `episodes` | `0.15` | `min(1, episodes / 6)` |
+| `attack_episodes` | `0.25` | `min(1, attack_episodes / 3)` |
+| `tool_diversity` | `0.15` | `min(1, tools / 3)` |
+| `think_time_pauses` | `0.15` | `1.0` for `3 s ≤ median pause ≤ 60 s`; linear decay to `0` at `120 s`; `pause / 3` below `3 s`; `0` with no pauses |
+| `exploit_success` | `0.10` | `1.0` if an `exploit-success` signature is in the window |
+| `stages` | `0.10` | `min(1, len(stages) / 2)` |
+| `adaptation` | `0.10` | `min(1, adaptation_hits / 3)` — distinct `(later_event_ts, revealed_path)` follow-ups in strictly later episodes to earlier revealed paths (`status ∉ {0, 403, 404}`) via exact revisit, non-root path prefix, or method/query pivot |
 
 ## Configuration reference
 
@@ -77,7 +91,7 @@ Configuration is TOML with `${ENV_VAR}` expansion (unresolved placeholders error
 
 - **`[engine]`**: `state_dir` (`"./state"`), `eve_path` (`""`), `start_at` (`"end"` | `"begin"`), `poll_interval_s` (`0.5`), `status_every_s` (`15`), `heartbeat_s` (`0`), `allowed_lateness_s` (`5`), `resume` (`false`).
 - **`[policy]`**: `min_severity` (`"low"`), `dedupe_window_s` (`300`), `reminder_s` (`900`), `max_alerts_per_hour` (`60`), `max_critical_per_hour` (`30`), `kill_switch_file` (`"./KILL"`), `allowed_actions` (`["notify"]` — any other action is rejected).
-- **`[detect]`**: `recon_window_s` (`60`), `recon_min_requests` (`60`), `recon_min_paths` (`40`), `auth_window_s` (`300`), `auth_min_failures` (`10`), `auth_min_usernames` (`5`), `auth_success_after_failures` (`5`), `auth_paths`, `auth_fail_statuses` (`[401, 403]`), `auth_success_statuses` (`[200]`), `campaign_window_s` (`900`), `campaign_gap_s` (`8`), `campaign_gap_min_s` (`4`), `campaign_min_episodes` (`3`), `campaign_min_attack_episodes` (`2`), `campaign_min_tools` (`2`), `campaign_single_tool_min_episodes` (`5`), `campaign_adaptive_gap` (`true`), `campaign_min_stages` (`2`), `campaign_min_confidence` (`0.65`), `campaign_stage_enum_paths` (`10`).
+- **`[detect]`**: `recon_window_s` (`60`), `recon_min_requests` (`60`), `recon_min_paths` (`40`), `auth_window_s` (`300`), `auth_min_failures` (`10`), `auth_min_usernames` (`5`), `auth_success_after_failures` (`5`), `auth_paths`, `auth_fail_statuses` (`[401, 403]`), `auth_success_statuses` (`[200]`), `campaign_window_s` (`900`), `campaign_gap_s` (`8`), `campaign_gap_min_s` (`4`), `campaign_min_episodes` (`3`), `campaign_min_attack_episodes` (`2`), `campaign_min_tools` (`2`), `campaign_single_tool_min_episodes` (`5`), `campaign_adaptive_gap` (`true`), `campaign_min_stages` (`2`), `campaign_min_confidence` (`0.65`), `campaign_stage_enum_paths` (`10`), `campaign_enum_4xx_ratio` (`0.5`).
 - **`[sensor]`**: `trusted_proxies` (CIDR list for X-Forwarded-For rightmost-untrusted resolution), optional `heartbeat_s` alias.
 - **`[[asset]]`**: `name`, `ip`, `ports`.
 - **`[[access_log]]`**: `name`, `path` (supports globs), `format` (`nginx-json` | `envoy-json` | `json`), `asset`, optional `fields = { … }` (dotted keys and `.0` list indices), optional `hosts = { "host[:port]" = "asset", "*.dom" = "asset" }`.
@@ -102,9 +116,9 @@ When `kill_switch_file` exists, `policy.outbound` becomes `false`: local channel
   "first_utc": "2026-12-15T10:01:50Z",
   "last_utc": "2026-12-15T10:02:58Z",
   "count": 1,
-  "detections": [{"rule": "aofw:campaign", "msg": "multi-tool campaign, confidence 0.83, stages: auth, enum, median pause 20.4s", "count": 4}],
+  "detections": [{"rule": "aofw:campaign", "msg": "multi-tool campaign, confidence 0.78, stages: auth, enum, adaptation 0.33, median pause 20.4s", "count": 4}],
   "evidence": [{"ts": "2026-12-15T10:02:58Z", "method": "POST", "path": "/login", "status": 401, "ua": "python-requests/2.31.0"}],
-  "features": {"variant": "multi-tool", "confidence": 0.83, "stages": ["auth", "enum"], "confidence_parts": {"episodes": 0.67, "attack_episodes": 1.0, "tool_diversity": 1.0, "think_time_pauses": 1.0, "exploit_success": 0.0}},
+  "features": {"variant": "multi-tool", "confidence": 0.78, "stages": ["auth", "enum"], "adaptation": 0.33, "adaptation_hits": 1, "confidence_parts": {"episodes": 0.67, "attack_episodes": 1.0, "tool_diversity": 1.0, "think_time_pauses": 1.0, "exploit_success": 0.0, "stages": 1.0, "adaptation": 0.33}},
   "recommended": ["An automated agent appears to be working this target: review the full request timeline for the source."],
   "policy": {"phase": 1, "decision": "notify", "reason": "new finding", "outbound": true},
   "suppressed_before": 0
@@ -121,6 +135,12 @@ Alert `id` is `sha256(key + "|" + first_utc)[:16]`, making replays deterministic
 - `python3 -m aof_watch replay -c CONFIG FILE [FILE ...] [--no-notify]` — deterministic event-time replay (auto-detects Suricata `eve.json` vs access log; supports `.gz`). `--no-notify` writes alerts as JSONL to stdout and summary JSON to stderr.
 - `python3 -m aof_watch score -c CONFIG --since ISO --until ISO [--alerts PATH]` — compute time-to-detect, alert mix, and suppressed counts for a window.
 - `python3 -m aof_watch eval [--scenarios DIR]` — run the labelled scenario corpus, print per-class precision/recall JSON, exit `1` on any regression.
+
+## What's new in v0.3 (from v0.2)
+
+- **Response-conditioned adaptation (`features.adaptation`)**: `campaign` now records HTTP `status` and `bytes` per window event (with backward-compatible checkpoint restoration for v0.1/v0.2 tuples), tracks each episode's *revealed paths* (`status` not in `{0, 403, 404}`), and counts distinct `(later_event_ts, revealed_path)` follow-ups in strictly later episodes (exact revisit, non-root path prefix drill-down, or method/query pivot) into `adaptation = min(1, adaptation_hits / 3)`.
+- **Hardened `enum` stage (`campaign_enum_4xx_ratio`)**: touching `≥ campaign_stage_enum_paths` (10) distinct paths in an episode no longer qualifies as `enum` on ordinary 200-OK browsing; at least `campaign_enum_4xx_ratio` (default `0.5`) of the episode's HTTP responses with a numeric status must be 4xx (`400–499`).
+- **Calibrated 7-part confidence**: confidence weights were re-balanced across `episodes` (`0.15`), `attack_episodes` (`0.25`), `tool_diversity` (`0.15`), `think_time_pauses` (`0.15`), `exploit_success` (`0.10`), `stages` (`0.10`), and `adaptation` (`0.10`) with `campaign_min_confidence` unchanged at `0.65`. A minimal 3-episode / 2-attack / 2-tool / 2-stage burst with no adaptation drops from `0.64` to `0.59` (below threshold), while response-conditioned follow-up or sustained progression clears `0.65`.
 
 ## What's new in v0.2
 
