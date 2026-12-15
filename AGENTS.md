@@ -29,7 +29,7 @@ This repository contains **AOF Watch**, a standard-library-only Python 3.11+ sec
 
 ### Adding URI patterns & campaign notes
 - New URI attack patterns go in `aof_watch/data/uri_patterns.toml` (classes: `traversal`, `sensitive-file`, `sqli`, `cmd-injection`, `xss`, `ssti-jndi`, `null-byte`), shared by `aof_watch/detectors/patterns.py` (`match_patterns`) and `aof_watch/detectors/campaign.py`.
-- The `campaign` detector's firing decision is **stages-gated**: both multi-tool and single-tool variants require `len(stages) >= campaign_min_stages`, `think_time_pauses >= 0.5`, and `confidence >= campaign_min_confidence` (stages: `enum`, `auth`, `probe:<class>`, `probe:signature`, `impact`). Do not weaken these gates to pass a fixture.
+- The `campaign` detector's firing decision is **stages-gated**: both multi-tool and single-tool variants require `len(stages) >= campaign_min_stages`, `think_time_pauses >= 0.5`, and `confidence >= campaign_min_confidence` (stages: `enum` — requiring `>= campaign_stage_enum_paths` distinct paths and `>= campaign_enum_4xx_ratio` 4xx responses — `auth`, `probe:<class>`, `probe:signature`, `impact`; confidence parts: `episodes`, `attack_episodes`, `tool_diversity`, `think_time_pauses`, `exploit_success`, `stages`, `adaptation`). Do not weaken these gates to pass a fixture.
 
 ### Adding a config key
 1. Add the key and its default value to the relevant `*_DEFAULTS` dict in `aof_watch/config.py`.
