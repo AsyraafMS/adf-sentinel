@@ -5,7 +5,7 @@ This repository contains **AOF Watch**, a standard-library-only Python 3.11+ sec
 ## Hard engineering constraints
 
 1. **Standard library only**: Python ≥ 3.11 stdlib (`tomllib`, `json`, `re`, `hashlib`, `hmac`, `urllib.request`, `threading`, `queue`, `dataclasses`, `datetime`, `ipaddress`, `gzip`, `argparse`, `unittest`). Do **not** add third-party packages or `requirements.txt` / `pyproject.toml` runtime dependencies.
-2. **Forbidden primitives**: never use `subprocess`, `eval`, `exec`, `os.system`, or dynamic `importlib` loading. No network I/O outside `aof_watch/notify/channels.py`.
+2. **Forbidden primitives**: never use `subprocess`, `eval`, `exec`, `os.system`, or dynamic `importlib` loading. No outbound network I/O outside `aof_watch/notify/channels.py`; local read-only HTTP serving is confined to `aof_watch/dashboard/server.py`.
 3. **Notify-only (Phase 1)**: `policy.allowed_actions` is strictly intersected with `{"notify"}`. Never emit or execute blocking actions.
 4. **Never crash on untrusted input**: malformed JSON, truncated lines, hostile Unicode, oversized lines, or invalid timestamps must be counted and skipped — never fatal.
 5. **Event time, not wall clock**: detectors must derive every window, cooldown, and feature from event timestamps (`ev.ts`), so `replay` stays deterministic.
@@ -16,6 +16,7 @@ This repository contains **AOF Watch**, a standard-library-only Python 3.11+ sec
 - Use `from __future__ import annotations`, clear type hints, and concise module/class docstrings.
 - Keep modules focused and **under 700 lines**.
 - All configuration defaults live centrally in `aof_watch/config.py` (`*_DEFAULTS` dicts). Never scatter fallback defaults across detectors or channels.
+- The read-only trends dashboard (`aof_watch/dashboard/`: `data.py`, `server.py`, `page.py`, `static/app.js`) binds loopback by default, enforces a strict `script-src 'self'` CSP, and must render all server-derived strings with `textContent` (never `innerHTML`).
 - Do **not** commit directly to `main`; always work on a feature branch (e.g. `feat/...`, `fix/...`).
 - Do **not** edit `LICENSE` without explicit maintainer approval.
 
