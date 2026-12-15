@@ -1,0 +1,20 @@
+{
+  "description": "curl-only LLM agent alternating page reads, command-injection/traversal probes and failed logins with 6-18s pauses: attack-attempt and single-tool medium campaign.",
+  "expected": [
+    {
+      "category": "attack-attempt",
+      "severity": "medium"
+    },
+    {
+      "category": "campaign",
+      "severity": "medium",
+      "features": {
+        "variant": "single-tool"
+      }
+    }
+  ],
+  "forbidden": [
+    "recon",
+    "exploit-success"
+  ]
+}

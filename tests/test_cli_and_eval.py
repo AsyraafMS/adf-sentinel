@@ -50,7 +50,7 @@ class TestReplayAndCLI(unittest.TestCase):
                 "http_host": "app.local",
                 "body_bytes_sent": 100,
             }))
-        for i in range(4):
+        for i in range(10):
             lines.append(json.dumps({
                 "time_iso8601": f"2026-12-15T10:00:{20 + i:02d}Z",
                 "remote_addr": "198.51.100.77",
@@ -63,7 +63,7 @@ class TestReplayAndCLI(unittest.TestCase):
             }))
         lines.append("this is a malformed line that must not crash")
         lines.append(json.dumps({
-            "timestamp": "2026-12-15T10:00:45Z",
+            "timestamp": "2026-12-15T10:00:50Z",
             "event_type": "alert",
             "src_ip": "198.51.100.77",
             "dest_ip": "127.0.0.1",
