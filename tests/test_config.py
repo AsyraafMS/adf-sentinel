@@ -275,6 +275,13 @@ class TestConfig(unittest.TestCase):
         ):
             self.assertIn(key, joined)
 
+    def test_allowlist_engine_default_and_summary(self) -> None:
+        cfg = config_from_dict({})
+        self.assertTrue(cfg.engine["allowlist_enabled"])
+        self.assertEqual(cfg.allowlist, [])
+        s = summary(cfg)
+        self.assertEqual(s["allowlist"], [])
+
 
 if __name__ == "__main__":
     unittest.main()
