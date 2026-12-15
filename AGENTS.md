@@ -5,7 +5,7 @@ This repository contains **AOF Watch**, a standard-library-only Python 3.11+ sec
 ## Hard engineering constraints
 
 1. **Standard library only**: Python ≥ 3.11 stdlib (`tomllib`, `json`, `re`, `hashlib`, `hmac`, `urllib.request`, `threading`, `queue`, `dataclasses`, `datetime`, `ipaddress`, `gzip`, `argparse`, `unittest`). Do **not** add third-party packages or `requirements.txt` / `pyproject.toml` runtime dependencies.
-2. **Forbidden primitives**: never use `subprocess`, `eval`, `exec`, `os.system`, or dynamic `importlib` loading. No outbound network I/O outside `aof_watch/notify/channels.py`; local read-only HTTP serving is confined to `aof_watch/dashboard/server.py`.
+2. **Forbidden primitives**: never use `subprocess`, `eval`, `exec`, `os.system`, or dynamic `importlib` loading. No outbound network I/O outside `aof_watch/notify/channels.py`, with the single explicit exception of the on-demand `aof_watch kev sync` CLI command in `aof_watch/kev.py` (detectors never touch the network); local read-only HTTP serving is confined to `aof_watch/dashboard/server.py`.
 3. **Notify-only (Phase 1)**: `policy.allowed_actions` is strictly intersected with `{"notify"}`. Never emit or execute blocking actions.
 4. **Never crash on untrusted input**: malformed JSON, truncated lines, hostile Unicode, oversized lines, or invalid timestamps must be counted and skipped — never fatal.
 5. **Event time, not wall clock**: detectors must derive every window, cooldown, and feature from event timestamps (`ev.ts`), so `replay` stays deterministic.
@@ -28,9 +28,10 @@ This repository contains **AOF Watch**, a standard-library-only Python 3.11+ sec
 3. Import the module in `aof_watch/detectors/__init__.py` and insert its name into `ORDER` in `aof_watch/detectors/base.py`.
 4. Add unit tests (below-threshold, threshold, and negative controls) in `tests/test_detectors.py` and, where appropriate, a labelled scenario in `tests/scenarios/`.
 
-### Adding URI patterns & campaign notes
+### Adding URI patterns, CVE fast-path rules & campaign notes
 - New URI attack patterns go in `aof_watch/data/uri_patterns.toml` (classes: `traversal`, `sensitive-file`, `sqli`, `cmd-injection`, `xss`, `ssti-jndi`, `null-byte`), shared by `aof_watch/detectors/patterns.py` (`match_patterns`) and `aof_watch/detectors/campaign.py`.
-- The `campaign` detector's firing decision is **stages-gated**: both multi-tool and single-tool variants require `len(stages) >= campaign_min_stages`, `think_time_pauses >= 0.5`, and `confidence >= campaign_min_confidence` (stages: `enum` — requiring `>= campaign_stage_enum_paths` distinct paths and `>= campaign_enum_4xx_ratio` 4xx responses — `auth`, `probe:<class>`, `probe:signature`, `impact`; confidence parts: `episodes`, `attack_episodes`, `tool_diversity`, `think_time_pauses`, `exploit_success`, `stages`, `adaptation`). Do not weaken these gates to pass a fixture.
+- Bundled hot-CVE rules live in `aof_watch/data/cve_rules.toml` (`[[cve]]` entries with required `id`, `name`, `pattern`, and optional `published`, `stacks`, `severity`, `kev`, `source`, `methods`, `success = { statuses = [...], min_bytes = ..., window_s = ... }`); site-specific additions or same-`id` overrides drop into `[detect] cve_rules_dir` as `*.toml` files and are validated at config load. Scope rules to stacks via `stacks` and `[[asset]].tags`, keep all CVE/KEV unit tests strictly offline (inject `fetcher(url) -> bytes`), and never invent exploit strings when a CVE lacks a reliable access-log URI shape.
+- The `campaign` detector's firing decision is **stages-gated**: both multi-tool and single-tool variants require `len(stages) >= campaign_min_stages`, `think_time_pauses >= 0.5`, and `confidence >= campaign_min_confidence` (stages: `enum` — requiring `>= campaign_stage_enum_paths` distinct paths and `>= campaign_enum_4xx_ratio` 4xx responses — `auth`, `probe:<class>`, `probe:cve`, `probe:signature`, `impact`; confidence parts: `episodes`, `attack_episodes`, `tool_diversity`, `think_time_pauses`, `exploit_success`, `stages`, `adaptation`). Do not weaken these gates to pass a fixture.
 
 ### Adding a config key
 1. Add the key and its default value to the relevant `*_DEFAULTS` dict in `aof_watch/config.py`.
