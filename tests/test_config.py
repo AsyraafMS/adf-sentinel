@@ -118,6 +118,28 @@ class TestConfig(unittest.TestCase):
             self.assertEqual(cfg.heartbeat_s, 120.0)
             self.assertEqual(cfg.sensor["trusted_proxies"], ["10.0.0.0/8"])
 
+    def test_campaign_v02_detect_defaults_and_validation(self) -> None:
+        cfg = config_from_dict({})
+        self.assertEqual(cfg.detect["campaign_min_stages"], 2)
+        self.assertEqual(cfg.detect["campaign_min_confidence"], 0.65)
+        self.assertEqual(cfg.detect["campaign_stage_enum_paths"], 10)
+
+        with self.assertRaises(ConfigError) as ctx:
+            config_from_dict({
+                "detect": {
+                    "campaign_min_stages": 0,
+                    "campaign_min_confidence": 1.5,
+                    "campaign_stage_enum_paths": 0,
+                },
+            })
+        joined = " ".join(ctx.exception.errors)
+        self.assertIn("campaign_min_stages", joined)
+        self.assertIn("campaign_min_confidence", joined)
+        self.assertIn("campaign_stage_enum_paths", joined)
+
+        cfg_high = config_from_dict({"detect": {"campaign_min_stages": 5}})
+        self.assertEqual(cfg_high.detect["campaign_min_stages"], 5)
+
 
 if __name__ == "__main__":
     unittest.main()

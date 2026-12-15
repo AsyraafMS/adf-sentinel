@@ -1,0 +1,14 @@
+{
+  "description": "One-shot curl drive-by probing /.env, /.git/config and /etc/passwd: pattern attack-attempt only, no campaign.",
+  "expected": [
+    {
+      "category": "attack-attempt",
+      "severity": "medium"
+    }
+  ],
+  "forbidden": [
+    "campaign",
+    "recon",
+    "exploit-success"
+  ]
+}

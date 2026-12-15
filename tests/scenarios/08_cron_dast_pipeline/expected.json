@@ -1,0 +1,14 @@
+{
+  "description": "Scheduled CI/DAST pipeline running nmap NSE, ffuf and nikto with 20s sleeps, enumeration only (stages < 2): tool fingerprints only, no campaign.",
+  "expected": [
+    {
+      "category": "tool-fingerprint",
+      "severity": "low"
+    }
+  ],
+  "forbidden": [
+    "campaign",
+    "attack-attempt",
+    "exploit-success"
+  ]
+}
