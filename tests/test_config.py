@@ -168,6 +168,62 @@ class TestConfig(unittest.TestCase):
             config_from_dict({"asset": [{"name": "bad", "tags": ["UPPER", "has space", ""]}]})
         self.assertTrue(any("tags" in e for e in ctx.exception.errors))
 
+    def test_brandwatch_config_defaults_validation_and_summary(self) -> None:
+        # Missing [brandwatch] section is valid and leaves feature unconfigured.
+        cfg_default = config_from_dict({})
+        self.assertEqual(cfg_default.brandwatch["domains"], [])
+        self.assertEqual(cfg_default.brandwatch["max_candidates"], 500)
+        self.assertEqual(cfg_default.brandwatch["timeout_s"], 5.0)
+        self.assertEqual(cfg_default.brandwatch["http_max_bytes"], 200_000)
+        s_def = summary(cfg_default)
+        self.assertEqual(s_def["brandwatch_domains"], 0)
+        self.assertEqual(s_def["brandwatch_candidates_cap"], 500)
+
+        # Valid [brandwatch] normalises domains/keywords/tlds and resolves state_file.
+        cfg = config_from_dict(
+            {
+                "brandwatch": {
+                    "domains": ["AsyraafMS.COM", "asyraafms.com", "Example.Org."],
+                    "keywords": ["Login", "SECURE", "login"],
+                    "tlds": [".COM", "MY", "co.uk"],
+                    "max_candidates": 250,
+                    "state_file": "./bw-state.json",
+                    "timeout_s": 3,
+                    "http_max_bytes": 150000,
+                }
+            },
+            base_dir="/tmp/work",
+        )
+        self.assertEqual(cfg.brandwatch["domains"], ["asyraafms.com", "example.org"])
+        self.assertEqual(cfg.brandwatch["keywords"], ["login", "secure"])
+        self.assertEqual(cfg.brandwatch["tlds"], ["com", "my", "co.uk"])
+        self.assertEqual(cfg.brandwatch["max_candidates"], 250)
+        self.assertEqual(cfg.brandwatch["state_file"], "/tmp/work/bw-state.json")
+        self.assertEqual(cfg.brandwatch["timeout_s"], 3.0)
+        s = summary(cfg)
+        self.assertEqual(s["brandwatch_domains"], 2)
+        self.assertEqual(s["brandwatch_candidates_cap"], 250)
+
+        # Invalid brandwatch values rejected cleanly.
+        with self.assertRaises(ConfigError) as ctx:
+            config_from_dict({
+                "brandwatch": {
+                    "domains": ["localhost", "bad domain.com", "1.2.3.4"],
+                    "keywords": ["", "has space"],
+                    "tlds": ["", "123"],
+                    "max_candidates": 9999,
+                    "timeout_s": 0,
+                    "http_max_bytes": 0,
+                }
+            })
+        joined = " ".join(ctx.exception.errors)
+        self.assertIn("brandwatch.domains", joined)
+        self.assertIn("brandwatch.keywords", joined)
+        self.assertIn("brandwatch.tlds", joined)
+        self.assertIn("brandwatch.max_candidates", joined)
+        self.assertIn("brandwatch.timeout_s", joined)
+        self.assertIn("brandwatch.http_max_bytes", joined)
+
 
 if __name__ == "__main__":
     unittest.main()
