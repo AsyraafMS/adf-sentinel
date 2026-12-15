@@ -1,0 +1,225 @@
+# User-agent fingerprint table for the tool-fingerprint detector.
+#
+# Evaluated top to bottom; the first match wins, so put specific patterns before generic
+# ones. Patterns are Python regular expressions (use (?i) for case-insensitive).
+#
+# class:
+#   offensive — security tooling (scanners, fuzzers, brute-forcers). Weak signal: an
+#               attacker can change it, a defender can run it. Never escalated alone.
+#   scripted  — HTTP libraries / CLI clients / headless browsers. Counts towards the
+#               campaign detector's tool diversity.
+#   monitor   — uptime checkers and health probes.
+#   browser   — interactive browsers.
+#   other     — crawlers and everything else worth naming.
+#
+# An empty User-Agent is classified in code as name="empty-ua", class="scripted".
+
+# ----------------------------------------------------------------- offensive
+[[ua]]
+name = "sqlmap"
+pattern = "(?i)sqlmap"
+class = "offensive"
+
+[[ua]]
+name = "nikto"
+pattern = "(?i)\\bnikto\\b"
+class = "offensive"
+
+[[ua]]
+name = "nuclei"
+pattern = "(?i)nuclei|projectdiscovery"
+class = "offensive"
+
+[[ua]]
+name = "gobuster"
+pattern = "(?i)gobuster"
+class = "offensive"
+
+[[ua]]
+name = "ffuf"
+pattern = "(?i)\\bffuf\\b|fuzz faster u fool"
+class = "offensive"
+
+[[ua]]
+name = "feroxbuster"
+pattern = "(?i)feroxbuster"
+class = "offensive"
+
+[[ua]]
+name = "wfuzz"
+pattern = "(?i)wfuzz"
+class = "offensive"
+
+[[ua]]
+name = "dirbuster"
+pattern = "(?i)dirbuster"
+class = "offensive"
+
+[[ua]]
+name = "dirb"
+pattern = "(?i)\\bdirb\\b"
+class = "offensive"
+
+[[ua]]
+name = "nmap-nse"
+pattern = "(?i)nmap scripting engine|\\bnmap\\b"
+class = "offensive"
+
+[[ua]]
+name = "hydra"
+pattern = "(?i)\\b(thc-)?hydra\\b"
+class = "offensive"
+
+[[ua]]
+name = "whatweb"
+pattern = "(?i)whatweb"
+class = "offensive"
+
+[[ua]]
+name = "masscan"
+pattern = "(?i)masscan"
+class = "offensive"
+
+[[ua]]
+name = "zgrab"
+pattern = "(?i)zgrab"
+class = "offensive"
+
+[[ua]]
+name = "wpscan"
+pattern = "(?i)wpscan"
+class = "offensive"
+
+[[ua]]
+name = "commix"
+pattern = "(?i)commix"
+class = "offensive"
+
+# ------------------------------------------------------------------ scripted
+[[ua]]
+name = "headless-chrome"
+pattern = "(?i)headlesschrome"
+class = "scripted"
+
+[[ua]]
+name = "phantomjs"
+pattern = "(?i)phantomjs"
+class = "scripted"
+
+[[ua]]
+name = "curl"
+pattern = "(?i)^curl/"
+class = "scripted"
+
+[[ua]]
+name = "wget"
+pattern = "(?i)^wget/"
+class = "scripted"
+
+[[ua]]
+name = "python-requests"
+pattern = "(?i)python-requests"
+class = "scripted"
+
+[[ua]]
+name = "python-httpx"
+pattern = "(?i)python-httpx"
+class = "scripted"
+
+[[ua]]
+name = "aiohttp"
+pattern = "(?i)aiohttp"
+class = "scripted"
+
+[[ua]]
+name = "python-urllib"
+pattern = "(?i)python-urllib"
+class = "scripted"
+
+[[ua]]
+name = "go-http-client"
+pattern = "(?i)go-http-client"
+class = "scripted"
+
+[[ua]]
+name = "node-fetch"
+pattern = "(?i)node-fetch"
+class = "scripted"
+
+[[ua]]
+name = "undici"
+pattern = "(?i)undici"
+class = "scripted"
+
+[[ua]]
+name = "axios"
+pattern = "(?i)axios"
+class = "scripted"
+
+[[ua]]
+name = "okhttp"
+pattern = "(?i)okhttp"
+class = "scripted"
+
+[[ua]]
+name = "libwww-perl"
+pattern = "(?i)libwww-perl"
+class = "scripted"
+
+[[ua]]
+name = "java-http"
+pattern = "(?i)^java/|apache-httpclient"
+class = "scripted"
+
+# ------------------------------------------------------------------- monitor
+[[ua]]
+name = "uptimerobot"
+pattern = "(?i)uptimerobot"
+class = "monitor"
+
+[[ua]]
+name = "pingdom"
+pattern = "(?i)pingdom"
+class = "monitor"
+
+[[ua]]
+name = "statuscake"
+pattern = "(?i)statuscake"
+class = "monitor"
+
+[[ua]]
+name = "kube-probe"
+pattern = "(?i)^kube-probe/"
+class = "monitor"
+
+[[ua]]
+name = "elb-healthchecker"
+pattern = "(?i)elb-healthchecker"
+class = "monitor"
+
+[[ua]]
+name = "google-hc"
+pattern = "(?i)^googlehc/"
+class = "monitor"
+
+[[ua]]
+name = "site24x7"
+pattern = "(?i)site24x7"
+class = "monitor"
+
+[[ua]]
+name = "betterstack"
+pattern = "(?i)better ?uptime|betterstack"
+class = "monitor"
+
+# --------------------------------------------------------------------- other
+[[ua]]
+name = "search-crawler"
+pattern = "(?i)googlebot|bingbot|duckduckbot|baiduspider|yandexbot|applebot"
+class = "other"
+
+# ------------------------------------------------------------------- browser
+[[ua]]
+name = "browser"
+pattern = "(?i)^mozilla/5\\.0 .*(chrome|firefox|safari|edg)/"
+class = "browser"
