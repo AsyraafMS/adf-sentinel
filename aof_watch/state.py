@@ -102,6 +102,14 @@ class Cooldown:
             self._last.popitem(last=False)
         return True
 
+    def prune(self, now: float) -> int:
+        """Drop cooldown entries whose interval has expired."""
+        cutoff = now - self.interval_s
+        dead = [k for k, (t, _) in self._last.items() if t <= cutoff]
+        for k in dead:
+            del self._last[k]
+        return len(dead)
+
     def snapshot(self) -> dict[str, list[float]]:
         return {k: [t, r] for k, (t, r) in self._last.items()}
 
