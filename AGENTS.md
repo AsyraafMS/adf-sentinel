@@ -5,7 +5,7 @@ This repository contains **AOF Watch**, a standard-library-only Python 3.11+ sec
 ## Hard engineering constraints
 
 1. **Standard library only**: Python ≥ 3.11 stdlib (`tomllib`, `json`, `re`, `hashlib`, `hmac`, `urllib.request`, `threading`, `queue`, `dataclasses`, `datetime`, `ipaddress`, `gzip`, `argparse`, `unittest`). Do **not** add third-party packages or `requirements.txt` / `pyproject.toml` runtime dependencies.
-2. **Forbidden primitives**: never use `subprocess`, `eval`, `exec`, `os.system`, or dynamic `importlib` loading. No outbound network I/O outside `aof_watch/notify/channels.py`, with the single explicit exception of the on-demand `aof_watch kev sync` CLI command in `aof_watch/kev.py` (detectors never touch the network); local read-only HTTP serving is confined to `aof_watch/dashboard/server.py`.
+2. **Forbidden primitives**: never use `subprocess`, `eval`, `exec`, `os.system`, or dynamic `importlib` loading. No outbound network I/O outside `aof_watch/notify/channels.py`, with two explicit on-demand CLI exceptions: `aof_watch kev sync` in `aof_watch/kev.py` and `aof_watch brandwatch` in `aof_watch/brandwatch/enrich.py` (streaming log detectors never touch the network); local read-only HTTP serving is confined to `aof_watch/dashboard/server.py`.
 3. **Notify-only (Phase 1)**: `policy.allowed_actions` is strictly intersected with `{"notify"}`. Never emit or execute blocking actions.
 4. **Never crash on untrusted input**: malformed JSON, truncated lines, hostile Unicode, oversized lines, or invalid timestamps must be counted and skipped — never fatal.
 5. **Event time, not wall clock**: detectors must derive every window, cooldown, and feature from event timestamps (`ev.ts`), so `replay` stays deterministic.
@@ -42,6 +42,11 @@ This repository contains **AOF Watch**, a standard-library-only Python 3.11+ sec
 1. Add the type name to `NOTIFY_TYPES` (and `LOCAL_CHANNEL_TYPES` if it should keep delivering when the kill switch is active) in `aof_watch/config.py`, plus any config validation.
 2. Subclass `Channel` in `aof_watch/notify/channels.py` and wire it into `build_channels()`.
 3. Enforce HTTPS-only and no-redirect (`_NoRedirect`) for any network channel, raise `DeliveryError` on failure so `Outbox` retries with backoff, and add unit tests in `tests/test_notify.py`.
+
+### Brand / phishing-domain watch (`aof_watch/brandwatch/`)
+- Split into four focused stdlib-only modules: `candidates.py` (pure, deterministic lookalike generator with DNS label validation and round-robin capping across algorithm buckets), `enrich.py` (DNS, RDAP via `rdap.org`, verified TLS, HTML/favicon parsing behind injectable `Transport` with `ipaddress.is_global` SSRF guards on every HTTP, redirect, favicon, and TLS hop), `scoring.py` (documented additive weight table clamped to `0..1`, `>= 0.60` `high`, `>= 0.35` `medium`, else `low`), and `runner.py` (state diffing in `brandwatch.json`, baseline caching, `brand-impersonation` findings routed through `Policy` and `Outbox`).
+- Keep all brandwatch tests strictly offline by injecting fake `Transport` functions (`tests/test_brandwatch.py`); never open real sockets in unit tests.
+- Never allow HTTP, redirect, favicon, or TLS probes to target non-global IPs (`is_public_ip`), and always redact/sanitise page titles, TLS SANs, and error strings before emitting alerts.
 
 ## Verification commands
 

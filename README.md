@@ -72,6 +72,7 @@ python3 -m aof_watch run -c examples/aof-watch.toml --once
 | `attack-attempt` / `vuln-confirmed` / `exploit-success` | `medium` / `high` / `critical` | `measured` | Suricata `alert` records mapped via rule metadata (`aofw_category` / `aofw_severity`, or the `adf_category` / `adf_severity` keys used by ADF rule packs) or fallback `aof_watch/data/suricata_map.toml`. |
 | `campaign` | `high` (multi-tool) / `medium` (single-tool) / `critical` (+ exploit-success) | `inferred` | Episodic burst-and-pause agent rhythm gated on stage progression (`≥ campaign_min_stages` of `enum` / `auth` / `probe:<class>` / `probe:cve` / `probe:signature` / `impact`), machine-like think pauses (`think_time_pauses ≥ 0.5`), and calibrated confidence (`≥ campaign_min_confidence`, incorporating response-conditioned `adaptation` across episodes). `enum` requires `≥ campaign_stage_enum_paths` (10) distinct paths and `≥ campaign_enum_4xx_ratio` (`0.5`) 4xx responses. Multi-tool: `≥ 3` episodes, `≥ 2` attack episodes, `≥ 2` tools (excluding `empty-ua`). Single-tool: `≥ 5` episodes, `≥ 3` attack episodes. Attack signals include offensive UAs, Suricata alerts, URI-pattern hits, CVE fast-path hits, and failed auth requests. |
 | `sensor-health` | `high` | `measured` | `heartbeat_s > 0` and `eve_path` configured, but no Suricata record (including `stats`) has arrived for `heartbeat_s` seconds. |
+| `brand-impersonation` | `high` (`≥ 0.60`) / `medium` (`≥ 0.35`) / `low` | `inferred` | On-demand `aof_watch brandwatch` lookalike domain scan (typosquats, ASCII/IDN punycode homoglyphs, combosquats, TLD swaps, hyphenations) scored from DNS resolution, RDAP registration age, page title/favicon match, password/login forms, TLS certificate CN/SAN, and multi-reason overlap. |
 
 ### Campaign confidence model
 
@@ -95,6 +96,7 @@ Configuration is TOML with `${ENV_VAR}` expansion (unresolved placeholders error
 - **`[policy]`**: `min_severity` (`"low"`), `dedupe_window_s` (`300`), `reminder_s` (`900`), `max_alerts_per_hour` (`60`), `max_critical_per_hour` (`30`), `kill_switch_file` (`"./KILL"`), `allowed_actions` (`["notify"]` — any other action is rejected).
 - **`[detect]`**: `recon_window_s` (`60`), `recon_min_requests` (`60`), `recon_min_paths` (`40`), `auth_window_s` (`300`), `auth_min_failures` (`10`), `auth_min_usernames` (`5`), `auth_success_after_failures` (`5`), `auth_paths`, `auth_fail_statuses` (`[401, 403]`), `auth_success_statuses` (`[200]`), `campaign_window_s` (`900`), `campaign_gap_s` (`8`), `campaign_gap_min_s` (`4`), `campaign_min_episodes` (`3`), `campaign_min_attack_episodes` (`2`), `campaign_min_tools` (`2`), `campaign_single_tool_min_episodes` (`5`), `campaign_adaptive_gap` (`true`), `campaign_min_stages` (`2`), `campaign_min_confidence` (`0.65`), `campaign_stage_enum_paths` (`10`), `campaign_enum_4xx_ratio` (`0.5`), `cve_rules_dir` (`""`), `cve_kev_path` (`""`).
 - **`[sensor]`**: `trusted_proxies` (CIDR list for X-Forwarded-For rightmost-untrusted resolution), optional `heartbeat_s` alias.
+- **`[brandwatch]`**: `domains` (`[]`, protected lowercase hostnames with 2+ labels), `keywords` (`["login", "secure", "verify", "support", "account", "update", "signin"]`), `tlds` (`["com", "net", "org", "co", "io", "my", "xyz", "top", "info", "online", "site", "click"]`), `max_candidates` (`500`, `1..5000`), `state_file` (`""` → `state_dir/brandwatch.json`), `timeout_s` (`5`), `http_max_bytes` (`200000`). Omitting the section leaves brandwatch unconfigured.
 - **`[[asset]]`**: `name`, `ip`, `ports`, optional `tags` (list of short lowercase stack tags such as `["iis", "aspnet"]` used to scope CVE rules).
 - **`[[access_log]]`**: `name`, `path` (supports globs), `format` (`nginx-json` | `envoy-json` | `json`), `asset`, optional `fields = { … }` (dotted keys and `.0` list indices), optional `hosts = { "host[:port]" = "asset", "*.dom" = "asset" }`.
 - **`[[notify]]`**: `name`, `type` (`file` | `stdout` | `webhook` | `slack`), `enabled`, `min_severity` (`"medium"`), optional `categories`, `timeout_s` (`5`), `retries` (`3`), `backoff_s` (`1`), `path` (for `file`), `url` (`https://` for `webhook`/`slack`), `secret` (HMAC-SHA256 for `webhook`).
@@ -139,6 +141,7 @@ Alert `id` is `sha256(key + "|" + first_utc)[:16]`, making replays deterministic
 - `python3 -m aof_watch eval [--scenarios DIR]` — run the labelled scenario corpus, print per-class precision/recall JSON, exit `1` on any regression.
 - `python3 -m aof_watch kev sync [-c CONFIG] [--out PATH] [--url URL]` — fetch CISA's Known Exploited Vulnerabilities (KEV) JSON feed (HTTPS-only, 20 s timeout, 5 MB cap) and write the compact local cache (`state_dir/kev.json` by default).
 - `python3 -m aof_watch cve list [-c CONFIG]` — print loaded CVE fast-path rules, effective KEV/severity status, and KEV cache coverage as JSON.
+- `python3 -m aof_watch brandwatch -c CONFIG [--domains d1,d2] [--max-candidates N] [--no-notify] [--json] [--rescan-days N] [--timeout-s N]` — run one lookalike/phishing-domain scan for protected brand domains, diff against `brandwatch.json`, and alert via Policy/Outbox (`--no-notify` prints alert JSONL to stdout and summary JSON to stderr).
 - `python3 -m aof_watch dashboard -c CONFIG [--host 127.0.0.1] [--port 8787] [--alerts PATH ...]` — serve the read-only trends web dashboard over local alert, decision, and status files.
 
 ## CVE fast path
@@ -173,7 +176,7 @@ success = { statuses = [200], min_bytes = 200, window_s = 60 }  # optional: heur
 
 ### KEV sync and offline cache
 
-`aof_watch kev sync` is the only outbound network command outside notification channels. Detectors themselves remain strictly offline: at startup, `cve` reads `detect.cve_kev_path` (defaulting to `state_dir/kev.json`) once and elevates any matching rule without an explicit `severity` from `medium` to `high`. If `kev.json` is missing or malformed, AOF Watch ignores it cleanly and runs as if no KEV entries were loaded.
+`aof_watch kev sync` and `aof_watch brandwatch` are the only outbound network commands outside notification channels. Detectors themselves remain strictly offline: at startup, `cve` reads `detect.cve_kev_path` (defaulting to `state_dir/kev.json`) once and elevates any matching rule without an explicit `severity` from `medium` to `high`. If `kev.json` is missing or malformed, AOF Watch ignores it cleanly and runs as if no KEV entries were loaded.
 
 ```bash
 python3 -m aof_watch kev sync -c examples/aof-watch.toml
@@ -185,9 +188,96 @@ python3 -m aof_watch cve list -c examples/aof-watch.toml
 - **Can see**: raw and 1–2× percent-decoded request targets (`path` and `query`, catching double-encoded evasions such as `%2522`), HTTP method, response status code, and response byte count. Hits feed `campaign` as an attack signal with stage `probe:cve`.
 - **Cannot see**: HTTP request headers, cookies, or request/response bodies. CVEs whose exploitation relies on cookies or headers (for example `php2shell`, `CVE-2026-109618`/`109619`) do not have a reliable access-log-only URI signature — detect those with Suricata HTTP inspection or reverse-proxy header/cookie telemetry. Likewise, `vuln-confirmed` corroboration (`basis = "inferred"`) is a status/size heuristic over related paths within `success.window_s`, not response-body verification.
 
+## Brand / phishing-domain watch
+
+`aof_watch brandwatch` is a registry-free, one-shot CLI scan (designed for daily cron or systemd timers) that monitors your own protected brand domains for lookalike phishing infrastructure without requiring any third-party API keys.
+
+### What it does
+
+1. **Deterministic candidate generation** (`aof_watch/brandwatch/candidates.py`): generates typosquats (deletion, adjacent transposition, duplication, QWERTY keyboard replacements), ASCII and IDNA punycode (`xn--…`) Cyrillic/Greek homoglyphs, keyword combosquats, TLD swaps, and hyphenated labels; excludes protected domains and their subdomains, validates DNS labels, deduplicates with merged reason tags, and caps at `max_candidates` using round-robin selection across algorithms.
+2. **Safe, bounded enrichment** (`aof_watch/brandwatch/enrich.py`): resolves A/AAAA records via `socket.getaddrinfo`; for candidates that resolve, queries `https://rdap.org/domain/<candidate>` for registration age/registrar, verifies TLS on port 443 (`ssl.create_default_context()`), and fetches `https://` (falling back to `http://`) to extract `<title>`, password/login forms, external script hosts, and favicon SHA-256 (compared against a cached baseline of each protected domain). Every HTTP, redirect (max 3 hops), favicon, and TLS step enforces an `ipaddress.is_global` SSRF guard and strict byte/timeout caps.
+3. **State diffing & alerting** (`aof_watch/brandwatch/runner.py`): persists seen candidates and brand baselines to `state_file` (`<state_dir>/brandwatch.json`). Each resolving candidate emits an `aofw.alert/v1` finding (`category = "brand-impersonation"`, `basis = "inferred"`, `key = "brand|<candidate>"`) through the existing **Policy** (respecting `min_severity`, dedupe, hourly caps, and `kill_switch_file`) and **Outbox** channels on first sight, whenever its severity rises, or after `--rescan-days` (default `7`).
+
+### Configuration
+
+```toml
+[brandwatch]
+domains = ["example.com"]
+keywords = ["login", "secure", "verify", "support", "account", "update", "signin"]
+tlds = ["com", "net", "org", "co", "io", "my", "xyz", "top", "info", "online", "site", "click"]
+max_candidates = 500
+state_file = ""          # default: <state_dir>/brandwatch.json
+timeout_s = 5
+http_max_bytes = 200000
+```
+
+### Usage and scheduling
+
+```bash
+# Dry-run one scan, printing alert JSONL to stdout and summary JSON to stderr
+python3 -m aof_watch brandwatch -c /etc/aof-watch/aof-watch.toml --no-notify
+
+# Production one-shot run (delivers via configured channels, machine-only summary JSON on stdout)
+python3 -m aof_watch brandwatch -c /etc/aof-watch/aof-watch.toml --json
+
+# Ad-hoc domain override with tighter cap and forced rescan
+python3 -m aof_watch brandwatch -c /etc/aof-watch/aof-watch.toml \
+  --domains example.com,example.org --max-candidates 200 --rescan-days 0
+```
+
+Example daily `cron` entry (03:15 UTC):
+
+```cron
+15 3 * * * /usr/bin/python3 -m aof_watch brandwatch -c /etc/aof-watch/aof-watch.toml --json >> /var/log/aof-watch-brandwatch.log 2>&1
+```
+
+Example `systemd` oneshot service and daily timer (`/etc/systemd/system/aof-watch-brandwatch.{service,timer}`):
+
+```ini
+# aof-watch-brandwatch.service
+[Unit]
+Description=AOF Watch daily brand / phishing-domain watch
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=aofwatch
+ExecStart=/usr/bin/python3 -m aof_watch brandwatch -c /etc/aof-watch/aof-watch.toml --json
+
+# aof-watch-brandwatch.timer
+[Unit]
+Description=Run AOF Watch brandwatch daily
+
+[Timer]
+OnCalendar=*-*-* 03:15:00 UTC
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+```
+
+### Scoring table
+
+Only resolving candidates are scored. Weights sum additively, are clamped to `[0.0, 1.0]`, and rounded to 2 decimal places (`≥ 0.60` → `high`, `≥ 0.35` → `medium`, `< 0.35` → `low`):
+
+| Signal | Weight | Condition |
+| --- | --- | --- |
+| `resolves` | `0.15` | Candidate returns ≥ 1 DNS A/AAAA address |
+| `rdap_recent` | `0.25` / `0.10` | RDAP registration age `< 30` days (`0.25`) or `< 90` days (`0.10`), when known |
+| `title_brand` | `0.20` | Page `<title>` contains the protected brand label (case-insensitive) or matches the baseline title |
+| `favicon_match` | `0.25` | Candidate favicon SHA-256 matches the protected domain's baseline favicon |
+| `password_form` | `0.15` | Page contains an `<input type="password">` or a login-looking `<form>` |
+| `tls_brand` | `0.10` | Verified TLS certificate CN or SAN contains the brand label or a close lookalike (including decoded IDN punycode) |
+| `multi_reason` | `0.05` | Candidate matched ≥ 2 distinct generation reasons (e.g. `combosquat` + `tld-swap`) |
+
+### Ethical and network-scope note
+
+`brandwatch` is strictly scoped to defensive monitoring of **your own** configured brand domains. It only looks up DNS records for bounded generated lookalike candidates (`≤ max_candidates`), only queries RDAP (`rdap.org`) and fetches the landing page `/` + favicon + TLS handshake of candidates that actually resolve to globally routable public IPs (refusing private/loopback/link-local/reserved addresses), and performs **no** port scanning, directory brute-forcing, credential submission, or vulnerability probing.
+
 ## Dashboard
 
-AOF Watch includes a zero-dependency, read-only web dashboard (`aof_watch/dashboard/`) that visualizes alert trends directly from AOF Watch's own output files — every enabled `file` notification channel in `CONFIG`, any extra `--alerts PATH` JSONL files, plus `state_dir/decisions.jsonl` and `state_dir/status.json`.
+AOF Watch includes a zero-dependency, read-only web dashboard (`aof_watch/dashboard/`) that visualizes alert trends directly from AOF Watch's own output files — every enabled `file` notification channel in `CONFIG`, any extra `--alerts PATH` JSONL files, plus `state_dir/decisions.jsonl` and `state_dir/status.json`. Alerts emitted by `aof_watch brandwatch` (`category = "brand-impersonation"`) written to any configured `file` channel appear automatically in the dashboard summary, timeseries, category breakdown, top sources/assets, and recent-alerts table.
 
 ```bash
 python3 -m aof_watch dashboard -c examples/aof-watch.toml
