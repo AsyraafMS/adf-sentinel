@@ -72,7 +72,9 @@ episodes               0.15    min(1, episodes / 6)
 attack_episodes        0.25    min(1, attack_episodes / 3)
 tool_diversity         0.15    min(1, tools / 3)
 think_time_pauses      0.15    1.0 if 3 s <= median pause <= 60 s; linear to 0 at 120 s;
-                               pause / 3 below 3 s; 0 with no pauses
+                               pause / 3 below 3 s; 0 with no pauses; multiplied by
+                               campaign_metronome_penalty when >= 3 inter-episode gaps
+                               have pause_cv < campaign_metronome_cv
 exploit_success        0.10    1.0 if an exploit-success signature is in the window
 stages                 0.10    min(1, len(stages) / 2)
 adaptation             0.10    min(1, adaptation_hits / 3)
@@ -86,7 +88,7 @@ from __future__ import annotations
 
 import re
 from collections import deque
-from statistics import median
+from statistics import mean, median, pstdev
 from typing import Any
 
 from aof_watch.detectors.base import RECOMMENDED, AnyEvent, Detector, register
@@ -109,6 +111,9 @@ EXCLUDED_TOOLS = frozenset({"empty-ua"})
 NON_REVEALED_STATUSES = frozenset({0, 403, 404})
 SINGLE_TOOL_MIN_ATTACK_EPISODES = 3
 MIN_THINK = 0.5
+METRONOME_MIN_GAPS = 3
+MIN_EVAL_GAP_S = 1.0   # throttle: at most one analyse() per second of event time per (asset, entity) ...
+THROTTLE_MIN_EVENTS = 300  # ... but only once the per-entity window holds more than this many events
 EVAL_EVERY = 200
 MAX_EVENTS = 20_000
 MAX_PATH_LEN = 256
@@ -180,6 +185,16 @@ def think_time_score(median_pause: float | None) -> float:
     if median_pause >= 120.0:
         return 0.0
     return (120.0 - median_pause) / 60.0
+
+
+def pause_dispersion(gaps: list[float]) -> float | None:
+    """Coefficient of variation (pstdev / mean) of inter-episode gaps; None if < 3 gaps."""
+    if len(gaps) < METRONOME_MIN_GAPS:
+        return None
+    avg = mean(gaps)
+    if avg <= 0:
+        return 0.0
+    return pstdev(gaps) / avg
 
 
 def confidence(parts: dict[str, float]) -> float:
@@ -284,7 +299,7 @@ class _CampaignState:
         "events", "attacks", "notable", "last_ts", "since_eval",
         "cur_ep_paths", "cur_ep_http", "cur_ep_4xx", "cur_ep_enum_done",
         "cur_ep_revealed", "prev_revealed_exact", "prev_revealed_prefixes",
-        "last_tool",
+        "last_tool", "last_eval_ts",
     )
 
     def __init__(self) -> None:
@@ -301,6 +316,7 @@ class _CampaignState:
         self.prev_revealed_exact: set[str] = set()
         self.prev_revealed_prefixes: set[str] = set()
         self.last_tool = ""
+        self.last_eval_ts: float | None = None
 
 
 @register
@@ -325,6 +341,8 @@ class CampaignDetector(Detector):
         self.min_confidence = float(d["campaign_min_confidence"])
         self.stage_enum_paths = int(d["campaign_stage_enum_paths"])
         self.enum_4xx_ratio = float(d["campaign_enum_4xx_ratio"])
+        self.metronome_cv = float(d["campaign_metronome_cv"])
+        self.metronome_penalty = float(d["campaign_metronome_penalty"])
         self.auth_rx = re.compile(d["auth_paths"])
         self.auth_fail_statuses = frozenset(d["auth_fail_statuses"])
         self.store: EntityStore[_CampaignState] = EntityStore(_CampaignState, ttl_s=self.window_s)
@@ -438,7 +456,11 @@ class CampaignDetector(Detector):
             return []
         if not (level or boundary or crossed_enum or adapted or ev_stages or new_tool or st.since_eval >= EVAL_EVERY):
             return []
+        if (len(st.events) > THROTTLE_MIN_EVENTS and st.last_eval_ts is not None
+                and ev.ts - st.last_eval_ts < MIN_EVAL_GAP_S):
+            return []                       # large window: analyse() is O(events), throttle to 1/s
         st.since_eval = 0
+        st.last_eval_ts = ev.ts
         finding = self.evaluate(ev, st)
         return [finding] if finding else []
 
@@ -457,6 +479,11 @@ class CampaignDetector(Detector):
         )
         pauses = [b["start"] - a["end"] for a, b in zip(episodes, episodes[1:])]
         median_pause = float(median(pauses)) if pauses else None
+        raw_cv = pause_dispersion(pauses)
+        pauses_metronomic = raw_cv is not None and raw_cv < self.metronome_cv
+        think_raw = think_time_score(median_pause)
+        if pauses_metronomic:
+            think_raw *= self.metronome_penalty
         tools = sorted({e[3] for e in evs if e[3] and e[3] not in EXCLUDED_TOOLS})
         stages = sorted({s for ep in episodes for s in ep["stages"]})
         attack_episodes = sum(1 for ep in episodes if ep["attack"])
@@ -466,7 +493,7 @@ class CampaignDetector(Detector):
             "episodes": round(min(1.0, len(episodes) / 6.0), 2),
             "attack_episodes": round(min(1.0, attack_episodes / 3.0), 2),
             "tool_diversity": round(min(1.0, len(tools) / 3.0), 2),
-            "think_time_pauses": round(think_time_score(median_pause), 2),
+            "think_time_pauses": round(think_raw, 2),
             "exploit_success": 1.0 if exploit else 0.0,
             "stages": round(min(1.0, len(stages) / 2.0), 2),
             "adaptation": adaptation,
@@ -475,6 +502,8 @@ class CampaignDetector(Detector):
             "episodes": len(episodes), "attack_episodes": attack_episodes, "tools": tools,
             "stages": stages, "adaptation": adaptation, "adaptation_hits": adaptation_hits,
             "median_pause_s": round(median_pause, 2) if median_pause is not None else None,
+            "pause_cv": round(raw_cv, 2) if raw_cv is not None else None,
+            "pauses_metronomic": pauses_metronomic,
             "episode_gap_s": round(gap, 3), "requests": requests,
             "window_s": round(evs[-1][0] - evs[0][0], 3) if evs else 0.0,
             "exploit_success": exploit, "confidence_parts": parts,
@@ -517,7 +546,10 @@ class CampaignDetector(Detector):
                     "attack_episodes": f["attack_episodes"], "tools": f["tools"],
                     "stages": f["stages"], "adaptation": f["adaptation"],
                     "adaptation_hits": f["adaptation_hits"],
-                    "median_pause_s": f["median_pause_s"], "episode_gap_s": f["episode_gap_s"],
+                    "median_pause_s": f["median_pause_s"],
+                    "pause_cv": f["pause_cv"],
+                    "pauses_metronomic": f["pauses_metronomic"],
+                    "episode_gap_s": f["episode_gap_s"],
                     "requests": f["requests"], "window_s": f["window_s"],
                     "exploit_success": f["exploit_success"]}
         what = "with exploit success" if severity == "critical" else f"({variant})"
