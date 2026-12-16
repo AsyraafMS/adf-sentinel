@@ -405,6 +405,10 @@ python3 -m aof_watch dashboard -c examples/aof-watch.toml --port 0 --alerts ./ar
 - **Access-log-only deployments cannot confirm exploit success**: without a network or application sensor (such as Suricata inspecting responses), AOF Watch can see reconnaissance, auth abuse, and `auth-success-after-failures`, but cannot see RCE output or data exfiltration inside HTTP bodies.
 - **No TLS decryption or deep payload inspection**: AOF Watch reads local log files written by reverse proxies or sensors; it never captures packets or terminates TLS itself.
 
-## Relationship to other tools
+## Relationship to other tools and acknowledgements
 
-AOF Watch draws conceptual inspiration from established open-source host/network security telemetry tools (such as Suricata, Fail2ban, CrowdSec, and ElastAlert/Sigma-style detection pipelines), adapted specifically to the episodic burst-pause-adapt signature of LLM-driven offensive agents. It is an independent project with no affiliation to any of those projects or to any offensive framework mentioned as context.
+AOF Watch was built after studying and evaluating **`commandctrl/adf`** (https://github.com/commandctrl/adf, MIT) — an agentic defensive framework published in December 2026. Its detector taxonomy (`tool-fingerprint`, `recon`, `auth-abuse`, `signature`, `sensor-health`, and the inferred `campaign`), the shape of its think-time campaign heuristic (episodes, adaptive gap, single-tool variant, confidence parts) and its default thresholds strongly informed this design and the defaults used here; its rule-metadata convention (`adf_category` / `adf_severity`) is accepted for interoperability with ADF rule packs. AOF Watch is an **independent implementation**, not a fork and not affiliated with or endorsed by that project: no code was copied (see `docs/credit-and-similarity.md` — 0.7% of substantive normalised lines are shared, all generic Python idioms).
+
+The Suricata rule pack used in the live validation run (`docs/live-validation.md`) is `commandctrl/adf`'s `rules/adf-web.rules` (MIT, © its author); it is not redistributed in this repository.
+
+AOF Watch also draws conceptual inspiration from established open-source host/network security telemetry tools (such as Suricata, Fail2ban, CrowdSec, and ElastAlert/Sigma-style detection pipelines), adapted specifically to the episodic burst-pause-adapt signature of LLM-driven offensive agents. It is an independent project with no affiliation to any of those projects or to any offensive framework mentioned as context.
