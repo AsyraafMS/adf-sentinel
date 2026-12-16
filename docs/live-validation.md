@@ -2,6 +2,11 @@
 
 AOF Watch (v0.9) run **as a daemon** against the CyberQuest staging clone, not a replay.
 
+> The Suricata signatures referenced in this document come from `commandctrl/adf`'s
+> `rules/adf-web.rules` (MIT, © its author), loaded into the lab sensor as-is. They are not
+> redistributed in this repository — see `README.md` → "Relationship to other tools and
+> acknowledgements".
+
 - `python3 -m aof_watch run -c aofw-live.toml` — inputs: Caddy JSON access log
   (`127.0.0.1:8088`) + Suricata 7 `eve.json` on loopback; output: file channel.
 - Attacker: the minimal ARTEX-shaped agent (`aof_agent.py`, `deepseek-v4-pro`, 30-step budget)
