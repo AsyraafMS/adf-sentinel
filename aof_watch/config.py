@@ -83,6 +83,8 @@ DETECT_DEFAULTS: dict[str, Any] = {
     "campaign_min_confidence": 0.65,
     "campaign_stage_enum_paths": 10,
     "campaign_enum_4xx_ratio": 0.5,
+    "campaign_metronome_cv": 0.15,
+    "campaign_metronome_penalty": 0.25,
     "cve_rules_dir": "",
     "cve_kev_path": "",
 }
@@ -467,6 +469,9 @@ def config_from_dict(raw: dict[str, Any], base_dir: str = ".", source_path: str 
     for k in ("campaign_min_confidence", "campaign_enum_4xx_ratio"):
         if not 0.0 <= detect[k] <= 1.0:
             errors.append(f"detect.{k}: must be in 0.0..1.0")
+    for k in ("campaign_metronome_cv", "campaign_metronome_penalty"):
+        if not 0.0 < detect[k] <= 1.0:
+            errors.append(f"detect.{k}: must be in (0.0, 1.0]")
     for k in ("cve_rules_dir", "cve_kev_path"):
         detect[k] = _resolve_path(base_dir, detect[k])
     cve_rules: list[Any] = []
