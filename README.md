@@ -343,6 +343,8 @@ Only resolving candidates are scored. Weights sum additively, are clamped to `[0
 
 ## Dashboard
 
+![AOF Watch dashboard — alerts over time, category mix, campaign confidence, top sources and recent alerts](docs/dashboard.png)
+
 AOF Watch includes a zero-dependency, read-only web dashboard (`aof_watch/dashboard/`) that visualizes alert trends directly from AOF Watch's own output files — every enabled `file` notification channel in `CONFIG`, any extra `--alerts PATH` JSONL files, plus `state_dir/decisions.jsonl` and `state_dir/status.json`. Alerts emitted by `aof_watch brandwatch` (`category = "brand-impersonation"`) written to any configured `file` channel appear automatically in the dashboard summary, timeseries, category breakdown, top sources/assets, and recent-alerts table.
 
 ```bash
