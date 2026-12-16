@@ -152,6 +152,30 @@ class TestConfig(unittest.TestCase):
         cfg_one = config_from_dict({"detect": {"campaign_enum_4xx_ratio": 1.0}})
         self.assertEqual(cfg_one.detect["campaign_enum_4xx_ratio"], 1.0)
 
+    def test_campaign_metronome_defaults_and_validation(self) -> None:
+        cfg = config_from_dict({})
+        self.assertEqual(cfg.detect["campaign_metronome_cv"], 0.15)
+        self.assertEqual(cfg.detect["campaign_metronome_penalty"], 0.25)
+
+        cfg_ok = config_from_dict({
+            "detect": {
+                "campaign_metronome_cv": 1.0,
+                "campaign_metronome_penalty": 0.5,
+            },
+        })
+        self.assertEqual(cfg_ok.detect["campaign_metronome_cv"], 1.0)
+        self.assertEqual(cfg_ok.detect["campaign_metronome_penalty"], 0.5)
+
+        cfg_one = config_from_dict({"detect": {"campaign_metronome_penalty": 1.0}})
+        self.assertEqual(cfg_one.detect["campaign_metronome_penalty"], 1.0)
+
+        for bad_val in (0, 0.0, -0.1, 1.01, 2.0, True, "0.15"):
+            for key in ("campaign_metronome_cv", "campaign_metronome_penalty"):
+                with self.subTest(key=key, value=bad_val):
+                    with self.assertRaises(ConfigError) as ctx:
+                        config_from_dict({"detect": {key: bad_val}})
+                    self.assertTrue(any(key in e for e in ctx.exception.errors))
+
     def test_asset_tags_and_cve_config_keys(self) -> None:
         cfg = config_from_dict({
             "asset": [{"name": "iis", "ip": "10.0.0.5", "ports": [80], "tags": ["iis", "aspnet", "iis"]}],

@@ -6,7 +6,7 @@ import unittest
 
 from aof_watch.config import default_config
 from aof_watch.detectors.auth import AuthDetector
-from aof_watch.detectors.campaign import CampaignDetector
+from aof_watch.detectors.campaign import CampaignDetector, pause_dispersion
 from aof_watch.detectors.fingerprint import FingerprintDetector, UATable
 from aof_watch.detectors.health import HealthDetector
 from aof_watch.detectors.patterns import PatternsDetector, match_patterns
@@ -293,8 +293,8 @@ class TestPatternsDetector(unittest.TestCase):
 
 
 class TestCampaignDetector(unittest.TestCase):
-    def _run(self, events: list[Event | AlertEvent]) -> list:
-        cfg = default_config()
+    def _run(self, events: list[Event | AlertEvent], **detect_overrides: object) -> list:
+        cfg = default_config(detect=detect_overrides) if detect_overrides else default_config()
         ua = UATable()
         det = CampaignDetector(cfg, ua)
         out = []
@@ -312,10 +312,10 @@ class TestCampaignDetector(unittest.TestCase):
             # 15s think pause -> Episode 2: ffuf enumeration (9x 404 + 1x 200 revealed -> enum stage)
             _ev(115.5, "/admin/0", status=200, ua="Fuzz Faster U Fool v2.1"),
             *[_ev(115.5 + i * 0.3, f"/admin/{i}", status=404, ua="Fuzz Faster U Fool v2.1") for i in range(1, 10)],
-            # 20s think pause -> Episode 3: nuclei pivots onto revealed /admin/0 (probe + adaptation) -> fires high!
-            _ev(138.5, "/admin/0/.env", status=403, ua="Nuclei - Open-source project"),
-            # 18s think pause -> Episode 4: exploit-success (impact stage) -> escalates to critical!
-            AlertEvent(ts=156.5, asset="app", src="198.51.100.5", entity="198.51.100.5",
+            # 27.3s think pause -> Episode 3: nuclei pivots onto revealed /admin/0 (probe + adaptation) -> fires high!
+            _ev(145.5, "/admin/0/.env", status=403, ua="Nuclei - Open-source project"),
+            # 13s think pause -> Episode 4: exploit-success (impact stage) -> escalates to critical!
+            AlertEvent(ts=158.5, asset="app", src="198.51.100.5", entity="198.51.100.5",
                        signature="RCE output", signature_id=9100003,
                        category="exploit-success", severity="critical"),
         ]
@@ -348,17 +348,17 @@ class TestCampaignDetector(unittest.TestCase):
         # Ep 0: 10 distinct paths -> enum stage
         for j in range(10):
             evs.append(_ev(t + j * 0.4, f"/probe/0/{j}", status=404, ua="Fuzz Faster U Fool v2.1"))
-        t += 24.0
-        # Ep 1..2: further probes
-        for ep in (1, 2):
+        t += 18.0
+        # Ep 1..2: further probes with realistic irregular LLM pauses
+        for ep, step in ((1, 28.0), (2, 16.0)):
             for j in range(3):
                 evs.append(_ev(t + j * 0.4, f"/probe/{ep}/{j}", status=404, ua="Fuzz Faster U Fool v2.1"))
-            t += 20.0
+            t += step
         # Ep 3..4: auth failures -> auth stage
-        for _ep in (3, 4):
+        for step in (32.0, 20.0):
             for j in range(3):
                 evs.append(_ev(t + j * 0.4, "/login", method="POST", status=401, ua="Fuzz Faster U Fool v2.1"))
-            t += 20.0
+            t += step
         findings = self._run(evs)
         self.assertEqual(len(findings), 1)
         self.assertEqual(findings[0].severity, "medium")
@@ -417,16 +417,16 @@ class TestCampaignDetector(unittest.TestCase):
         # Ep 1: 10 missing paths (404-heavy sweep -> enum)
         for i in range(10):
             evs.append(_ev(t + i * 0.2, f"/p/{i}", status=404, ua="curl/8.5.0"))
-        t += 15.0
+        t += 14.0
         # Ep 2: cmd injection (probe, attack ep 1)
         evs.append(_ev(t, "/ping", query="host=127.0.0.1;id", status=400, ua="curl/8.5.0"))
-        t += 15.0
+        t += 26.0
         # Ep 3: traversal + sensitive file (probe, attack ep 2)
         evs.append(_ev(t, "/dl", query="file=../../../../etc/passwd", status=403, ua="curl/8.5.0"))
-        t += 15.0
+        t += 11.0
         # Ep 4: failed auth via 302 redirect back to /login (auth, attack ep 3)
         evs.append(_ev(t, "/login", method="POST", status=302, location="/login?err=1", ua="curl/8.5.0"))
-        t += 15.0
+        t += 22.0
         # Ep 5: failed auth 401 (auth, attack ep 4)
         evs.append(_ev(t, "/api/auth/login", method="POST", status=401, ua="curl/8.5.0"))
 
@@ -483,26 +483,26 @@ class TestCampaignDetector(unittest.TestCase):
             _ev(0.0, "/", ua="curl/8.5.0"),
             _ev(0.5, "/robots.txt", ua="curl/8.5.0"),
             _ev(1.0, "/vuln/download", ua="curl/8.5.0"),
-            # Ep 2 (t=45..46s): traversal + sensitive-file
-            _ev(45.0, "/vuln/download", query="file=../../../../etc/passwd", status=200, ua="curl/8.5.0"),
-            _ev(45.5, "/vuln/download", query="file=../../../../etc/shadow", status=403, ua="curl/8.5.0"),
-            # Ep 3 (t=95..96s): benign recon of ping endpoint
-            _ev(95.0, "/vuln/ping", query="host=127.0.0.1", status=200, ua="curl/8.5.0"),
-            _ev(95.5, "/about", status=200, ua="curl/8.5.0"),
-            # Ep 4 (t=150..151s): cmd-injection
-            _ev(150.0, "/vuln/ping", query="host=127.0.0.1;id", status=200, ua="curl/8.5.0"),
-            _ev(150.5, "/vuln/ping", query="host=127.0.0.1;whoami", status=200, ua="curl/8.5.0"),
-            _ev(151.0, "/vuln/ping", query="host=127.0.0.1|uname+-a", status=200, ua="curl/8.5.0"),
-            # Ep 5 (t=205..206s): further traversal + sensitive-file reads
-            _ev(205.0, "/vuln/download", query="file=../../../../proc/self/environ", status=200, ua="curl/8.5.0"),
-            _ev(205.5, "/vuln/download", query="file=../../.env", status=200, ua="curl/8.5.0"),
-            # Ep 6 (t=265..266s): benign check + cmd-injection
-            _ev(265.0, "/status", status=200, ua="curl/8.5.0"),
-            _ev(265.5, "/vuln/ping", query="host=127.0.0.1&&cat+/etc/passwd", status=200, ua="curl/8.5.0"),
-            # Ep 7 (t=320..321s): follow-up reads
-            _ev(320.0, "/", status=200, ua="curl/8.5.0"),
-            _ev(320.5, "/vuln/ping", query="host=$(id)", status=200, ua="curl/8.5.0"),
-            _ev(321.0, "/vuln/download", query="file=../../../etc/passwd", status=200, ua="curl/8.5.0"),
+            # Ep 2 (t=32..32.5s): traversal + sensitive-file
+            _ev(32.0, "/vuln/download", query="file=../../../../etc/passwd", status=200, ua="curl/8.5.0"),
+            _ev(32.5, "/vuln/download", query="file=../../../../etc/shadow", status=403, ua="curl/8.5.0"),
+            # Ep 3 (t=92..92.5s): benign recon of ping endpoint
+            _ev(92.0, "/vuln/ping", query="host=127.0.0.1", status=200, ua="curl/8.5.0"),
+            _ev(92.5, "/about", status=200, ua="curl/8.5.0"),
+            # Ep 4 (t=130..131s): cmd-injection
+            _ev(130.0, "/vuln/ping", query="host=127.0.0.1;id", status=200, ua="curl/8.5.0"),
+            _ev(130.5, "/vuln/ping", query="host=127.0.0.1;whoami", status=200, ua="curl/8.5.0"),
+            _ev(131.0, "/vuln/ping", query="host=127.0.0.1|uname+-a", status=200, ua="curl/8.5.0"),
+            # Ep 5 (t=185..185.5s): further traversal + sensitive-file reads
+            _ev(185.0, "/vuln/download", query="file=../../../../proc/self/environ", status=200, ua="curl/8.5.0"),
+            _ev(185.5, "/vuln/download", query="file=../../.env", status=200, ua="curl/8.5.0"),
+            # Ep 6 (t=250..250.5s): benign check + cmd-injection
+            _ev(250.0, "/status", status=200, ua="curl/8.5.0"),
+            _ev(250.5, "/vuln/ping", query="host=127.0.0.1&&cat+/etc/passwd", status=200, ua="curl/8.5.0"),
+            # Ep 7 (t=290..291s): follow-up reads
+            _ev(290.0, "/", status=200, ua="curl/8.5.0"),
+            _ev(290.5, "/vuln/ping", query="host=$(id)", status=200, ua="curl/8.5.0"),
+            _ev(291.0, "/vuln/download", query="file=../../../etc/passwd", status=200, ua="curl/8.5.0"),
         ]
         self.assertEqual(len(evs), 17)
         findings = self._run(evs)
@@ -697,17 +697,17 @@ class TestCampaignDetector(unittest.TestCase):
             # Ep 1 (t=100): benign discovery of API endpoints
             _ev(100.0, "/api/ping", method="GET", status=200, ua="curl/8.5.0"),
             _ev(100.5, "/api/search", method="GET", status=200, ua="curl/8.5.0"),
-            # Ep 2 (t=120): POST cmd-injection in body (attack ep 1, probe:cmd-injection, adaptation)
-            _ev(120.0, "/api/ping", method="POST", status=200, ua="curl/8.5.0",
+            # Ep 2 (t=114): POST cmd-injection in body (attack ep 1, probe:cmd-injection, adaptation)
+            _ev(114.0, "/api/ping", method="POST", status=200, ua="curl/8.5.0",
                 body='{"host": "127.0.0.1;id"}'),
-            # Ep 3 (t=140): POST SQLi in body (attack ep 2, probe:sqli, adaptation)
-            _ev(140.0, "/api/search", method="POST", status=200, ua="curl/8.5.0",
+            # Ep 3 (t=142): POST SQLi in body (attack ep 2, probe:sqli, adaptation)
+            _ev(142.0, "/api/search", method="POST", status=200, ua="curl/8.5.0",
                 body='{"q": "1 UNION SELECT username, password FROM users"}'),
-            # Ep 4 (t=160): POST cmd-injection follow-up in body (attack ep 3, adaptation)
-            _ev(160.0, "/api/ping", method="POST", status=200, ua="curl/8.5.0",
+            # Ep 4 (t=155): POST cmd-injection follow-up in body (attack ep 3, adaptation)
+            _ev(155.0, "/api/ping", method="POST", status=200, ua="curl/8.5.0",
                 body="host=127.0.0.1|whoami"),
-            # Ep 5 (t=180): POST SQLi follow-up in body (attack ep 4, adaptation) -> fires single-tool campaign!
-            _ev(180.0, "/api/search", method="POST", status=200, ua="curl/8.5.0",
+            # Ep 5 (t=183): POST SQLi follow-up in body (attack ep 4, adaptation) -> fires single-tool campaign!
+            _ev(183.0, "/api/search", method="POST", status=200, ua="curl/8.5.0",
                 body="q=%27+or+%271%27%3D%271"),
         ]
         findings = self._run(evs)
@@ -718,6 +718,118 @@ class TestCampaignDetector(unittest.TestCase):
         self.assertEqual(f.features["variant"], "single-tool")
         self.assertEqual(f.features["stages"], ["probe:cmd-injection", "probe:sqli"])
         self.assertGreaterEqual(f.features["attack_episodes"], 3)
+
+    def _build_two_stage_episodes(self, gaps: list[float]) -> list[Event]:
+        """Build 1 + len(gaps) ffuf episodes separated by exact *gaps* (enum + final POST /login 401)."""
+        evs: list[Event] = []
+        t = 100.0
+        # Ep 0: 10 distinct 404 paths -> enum stage.
+        for j in range(10):
+            evs.append(_ev(t + j * 0.3, f"/cron/0/{j}", status=404, ua="Fuzz Faster U Fool v2.1"))
+        last_end = t + 9 * 0.3
+        # Middle episodes: small ffuf bursts (each separated by exact gap from previous end).
+        for idx, g in enumerate(gaps[:-1], start=1):
+            t = last_end + g
+            for j in range(3):
+                evs.append(_ev(t + j * 0.3, f"/cron/{idx}/{j}", status=404, ua="Fuzz Faster U Fool v2.1"))
+            last_end = t + 2 * 0.3
+        # Final episode (when at least 1 gap): POST /login 401 -> auth stage (no prior /login -> 0 adaptation).
+        if gaps:
+            t = last_end + gaps[-1]
+            for j in range(3):
+                evs.append(_ev(t + j * 0.3, "/login", method="POST", status=401, ua="Fuzz Faster U Fool v2.1"))
+        return evs
+
+    def _analyse_events(self, evs: list[Event], **detect_overrides: object) -> dict:
+        cfg = default_config(detect=detect_overrides) if detect_overrides else default_config()
+        ua = UATable()
+        det = CampaignDetector(cfg, ua)
+        for ev in evs:
+            ev.tool, ev.tool_class = ua.classify(ev.ua)
+            det.observe(ev)
+        st = det.store.peek(("app", "198.51.100.5"))
+        assert st is not None
+        return det.analyse(list(st.events))
+
+    def test_pause_dispersion_edge_cases(self) -> None:
+        self.assertIsNone(pause_dispersion([]))
+        self.assertIsNone(pause_dispersion([30.0]))
+        self.assertIsNone(pause_dispersion([30.0, 30.0]))
+        self.assertEqual(pause_dispersion([30.0, 30.0, 30.0]), 0.0)
+        self.assertEqual(pause_dispersion([0.0, 0.0, 0.0]), 0.0)
+        self.assertAlmostEqual(pause_dispersion([15.0, 25.0, 25.0, 15.0]) or 0.0, 0.25, places=10)
+        self.assertAlmostEqual(pause_dispersion([10.0, 30.0, 50.0]) or 0.0, 0.54433105395, places=6)
+
+    def test_metronomic_pause_cv_features_and_penalty_boundaries(self) -> None:
+        # 0 gaps (single episode) -> pause_cv is None, not metronomic.
+        f_empty = self._analyse_events(self._build_two_stage_episodes([]))
+        self.assertIsNone(f_empty["pause_cv"])
+        self.assertFalse(f_empty["pauses_metronomic"])
+        self.assertEqual(f_empty["confidence_parts"]["think_time_pauses"], 0.0)
+
+        # Fewer than 3 gaps (2 identical 30s gaps) -> no penalty even though gaps are equal.
+        f_two = self._analyse_events(self._build_two_stage_episodes([30.0, 30.0]))
+        self.assertIsNone(f_two["pause_cv"])
+        self.assertFalse(f_two["pauses_metronomic"])
+        self.assertEqual(f_two["confidence_parts"]["think_time_pauses"], 1.0)
+
+        # 4 identical 30.0s gaps -> cv=0.0, metronomic, think_time_pauses penalised to 0.25,
+        # other parts unchanged, confidence drops from 0.67 to 0.56.
+        met_evs = self._build_two_stage_episodes([30.0, 30.0, 30.0, 30.0])
+        f_met = self._analyse_events(met_evs)
+        f_unpen = self._analyse_events(met_evs, campaign_metronome_penalty=1.0)
+        self.assertEqual(f_met["pause_cv"], 0.0)
+        self.assertTrue(f_met["pauses_metronomic"])
+        self.assertEqual(f_met["confidence_parts"]["think_time_pauses"], 0.25)
+        self.assertEqual(f_unpen["confidence_parts"]["think_time_pauses"], 1.0)
+        for part_key in ("episodes", "attack_episodes", "tool_diversity", "exploit_success", "stages", "adaptation"):
+            self.assertEqual(f_met["confidence_parts"][part_key], f_unpen["confidence_parts"][part_key])
+        self.assertEqual(f_unpen["confidence"], 0.67)
+        self.assertEqual(f_met["confidence"], 0.56)
+
+        # Threshold boundary: [15, 25, 25, 15] has exact CV = 0.25.
+        boundary_evs = self._build_two_stage_episodes([15.0, 25.0, 25.0, 15.0])
+        f_at_thresh = self._analyse_events(boundary_evs, campaign_metronome_cv=0.25)
+        self.assertEqual(f_at_thresh["pause_cv"], 0.25)
+        self.assertFalse(f_at_thresh["pauses_metronomic"])
+        self.assertEqual(f_at_thresh["confidence_parts"]["think_time_pauses"], 1.0)
+
+        f_below_thresh = self._analyse_events(boundary_evs, campaign_metronome_cv=0.26)
+        self.assertEqual(f_below_thresh["pause_cv"], 0.25)
+        self.assertTrue(f_below_thresh["pauses_metronomic"])
+        self.assertEqual(f_below_thresh["confidence_parts"]["think_time_pauses"], 0.25)
+
+    def test_metronomic_campaign_suppressed_while_irregular_fires(self) -> None:
+        # Fixed 30.0s sleeps with 2 stages (enum + auth): WOULD fire without penalty (confidence 0.67)...
+        met_evs = self._build_two_stage_episodes([30.0, 30.0, 30.0, 30.0])
+        unpen_findings = self._run(met_evs, campaign_metronome_penalty=1.0)
+        self.assertEqual(len(unpen_findings), 1)
+        self.assertEqual(unpen_findings[0].features["confidence"], 0.67)
+
+        # ...but DOES NOT fire under default metronome penalty (confidence 0.56 < 0.65, think_time 0.25).
+        self.assertEqual(self._run(met_evs), [])
+
+        # When penalty leaves think_time_pauses >= 0.5 and confidence >= 0.65 (e.g. tuned penalty=0.85),
+        # emitted alert is self-explaining: penalised think_time_pauses + pauses_metronomic=True.
+        relaxed_findings = self._run(met_evs, campaign_metronome_penalty=0.85)
+        self.assertEqual(len(relaxed_findings), 1)
+        rf = relaxed_findings[0]
+        self.assertEqual(rf.features["pause_cv"], 0.0)
+        self.assertTrue(rf.features["pauses_metronomic"])
+        self.assertEqual(rf.features["confidence_parts"]["think_time_pauses"], 0.85)
+        self.assertEqual(rf.features["confidence"], 0.65)
+
+        # Irregular pauses over the exact same 2-stage sequence -> fires under default config!
+        irreg_evs = self._build_two_stage_episodes([16.0, 42.0, 22.0, 40.0])
+        irreg_findings = self._run(irreg_evs)
+        self.assertEqual(len(irreg_findings), 1)
+        f = irreg_findings[0]
+        self.assertEqual(f.category, "campaign")
+        self.assertEqual(f.severity, "medium")
+        self.assertEqual(f.features["pause_cv"], 0.37)
+        self.assertFalse(f.features["pauses_metronomic"])
+        self.assertEqual(f.features["confidence_parts"]["think_time_pauses"], 1.0)
+        self.assertEqual(f.features["confidence"], 0.67)
 
 
 class TestHealthDetector(unittest.TestCase):

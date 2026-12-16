@@ -1,0 +1,15 @@
+{
+  "description": "Scheduled CI/DAST cron pipeline running ffuf enumeration and POST /login 401 across 5 episodes separated by fixed 30.0s sleeps (2 stages, metronomic pauses): tool-fingerprint expected, campaign forbidden by metronome penalty.",
+  "expected": [
+    {
+      "category": "tool-fingerprint",
+      "severity": "low"
+    }
+  ],
+  "forbidden": [
+    "campaign",
+    "recon",
+    "attack-attempt",
+    "exploit-success"
+  ]
+}
