@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import unittest
 
-from aof_watch.model import MAX_STR, sanitise, sanitise_tree
-from aof_watch.redact import MARK, redact
+from adf_sentinel.model import MAX_STR, sanitise, sanitise_tree
+from adf_sentinel.redact import MARK, redact
 
 
 class TestRedact(unittest.TestCase):

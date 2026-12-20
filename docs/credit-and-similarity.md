@@ -1,12 +1,12 @@
 # Credit and similarity check — `commandctrl/adf`
 
-AOF Watch was built after studying and evaluating **`commandctrl/adf`**
+ADF Sentinel was built after studying and evaluating **`commandctrl/adf`**
 (<https://github.com/commandctrl/adf>, MIT) — an agentic defensive framework published in
 December 2026. This note records what was borrowed (design) and verifies what was not (code).
 
 ## Design credit
 
-The following ideas and defaults in AOF Watch come straight from reading the ADF repo:
+The following ideas and defaults in ADF Sentinel come straight from reading the ADF repo:
 
 - the detector taxonomy: `tool-fingerprint`, `recon`, `auth-abuse`, `signature`, `sensor-health`,
   and the *inferred* `campaign` category (plus `attack-attempt` / `vuln-confirmed` /
@@ -18,7 +18,7 @@ The following ideas and defaults in AOF Watch come straight from reading the ADF
   5 usernames / 5 failures before success over 300 s; campaign 900 s window, 8 s gap, 4 s
   minimum, 3 episodes, 2 attack episodes, 2 tools);
 - the rule-metadata convention (`adf_category` / `adf_severity`) — mirrored as
-  `aofw_category` / `aofw_severity` and still accepted for interoperability with ADF rule packs;
+  `adfs_category` / `adfs_severity` and still accepted for interoperability with ADF rule packs;
 - the policy defaults (dedupe 300 s / reminder 900 s / hourly caps 60 + 30 critical / kill
   switch file / `notify`-only phase 1 / `new`-`update`-`reminder` alert types).
 
@@ -28,12 +28,12 @@ redistributed in this repository.
 
 ## Code similarity check
 
-`tools/similarity_check.py` compares AOF Watch's `aof_watch/` package with the whole ADF repo
+`tools/similarity_check.py` compares ADF Sentinel's `adf_sentinel/` package with the whole ADF repo
 (`adf/`, `tools/`, `tests/` — 23 files) by normalised non-comment lines and by
 `difflib.SequenceMatcher` ratios per file pair. Reproduce with:
 
 ```bash
-python3 tools/similarity_check.py --ours aof_watch --theirs /path/to/commandctrl/adf
+python3 tools/similarity_check.py --ours adf_sentinel --theirs /path/to/commandctrl/adf
 ```
 
 Result (against ADF commit `f979489`, release 0.4.1):
@@ -54,6 +54,6 @@ came with the design vocabulary (`class ConfigError(Exception)`, `class FileChan
 `"notify" | "suppress"`, `"new finding"`) and the Envoy access-log field names (a published
 log format).
 
-**Conclusion:** AOF Watch is an independent implementation — no file, function or block was
+**Conclusion:** ADF Sentinel is an independent implementation — no file, function or block was
 copied from `commandctrl/adf`; the similarity is at the level of the shared design vocabulary
 credited above.

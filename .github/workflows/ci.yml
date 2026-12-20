@@ -22,16 +22,16 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Compile check
-        run: python3 -m compileall -q aof_watch tests
+        run: python3 -m compileall -q adf_sentinel tests
 
       - name: CLI help check
-        run: python3 -m aof_watch --help
+        run: python3 -m adf_sentinel --help
 
       - name: Unit tests
         run: python3 -m unittest discover -s tests -t . -v
 
       - name: Scenario corpus eval
-        run: python3 -m aof_watch eval
+        run: python3 -m adf_sentinel eval
 
       - name: Example replay smoke test
-        run: python3 -m aof_watch replay -c examples/aof-watch.toml examples/nginx-access.log --no-notify > /dev/null
+        run: python3 -m adf_sentinel replay -c examples/adf-sentinel.toml examples/nginx-access.log --no-notify > /dev/null

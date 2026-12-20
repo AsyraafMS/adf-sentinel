@@ -1,13 +1,13 @@
-"""Focused tests for AOF Watch v0.3 campaign detector: adaptation, hardened enum, calibration."""
+"""Focused tests for ADF Sentinel v0.3 campaign detector: adaptation, hardened enum, calibration."""
 
 from __future__ import annotations
 
 import unittest
 
-from aof_watch.config import default_config
-from aof_watch.detectors.campaign import WEIGHTS, CampaignDetector, confidence
-from aof_watch.detectors.fingerprint import UATable
-from aof_watch.model import Event
+from adf_sentinel.config import default_config
+from adf_sentinel.detectors.campaign import WEIGHTS, CampaignDetector, confidence
+from adf_sentinel.detectors.fingerprint import UATable
+from adf_sentinel.model import Event
 
 
 def _ev(ts: float, path: str = "/", status: int = 200, ua: str = "curl/8.5.0",

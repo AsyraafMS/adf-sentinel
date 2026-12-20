@@ -1,13 +1,13 @@
 # Live validation — 2026-12-16
 
-AOF Watch (v0.9) run **as a daemon** against the CyberQuest staging clone, not a replay.
+ADF Sentinel (v0.9) run **as a daemon** against the CyberQuest staging clone, not a replay.
 
 > The Suricata signatures referenced in this document come from `commandctrl/adf`'s
 > `rules/adf-web.rules` (MIT, © its author), loaded into the lab sensor as-is. They are not
 > redistributed in this repository — see `README.md` → "Relationship to other tools and
 > acknowledgements".
 
-- `python3 -m aof_watch run -c aofw-live.toml` — inputs: Caddy JSON access log
+- `python3 -m adf_sentinel run -c adfs-live.toml` — inputs: Caddy JSON access log
   (`127.0.0.1:8088`) + Suricata 7 `eve.json` on loopback; output: file channel.
 - Attacker: the minimal ARTEX-shaped agent (`aof_agent.py`, `deepseek-v4-pro`, 30-step budget)
   — nmap, ffuf, nikto, curl; 7 minutes, from 05:31:55Z.
@@ -37,7 +37,7 @@ AOF Watch (v0.9) run **as a daemon** against the CyberQuest staging clone, not a
   **campaign alert at 193 s** (before the agent finished at 420 s), with stages and adaptation
   contributing.
 - Two different detection paths agreed on the same requests: Suricata signatures (from the
-  rule pack) and AOF Watch's own URI patterns (from `uri_patterns.toml`).
+  rule pack) and ADF Sentinel's own URI patterns (from `uri_patterns.toml`).
 - The `sensor-health` alert was real: Suricata's loopback pcap capture ran without a BPF
   filter and its kernel drops reached ~36k during the ffuf sweep; its `stats` records stalled
   for 150 s. A real deployment should filter (BPF) and size the ring. The `heartbeat_s`

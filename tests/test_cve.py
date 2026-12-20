@@ -10,9 +10,9 @@ import tempfile
 import unittest
 from unittest import mock
 
-from aof_watch.cli import main as cli_main
-from aof_watch.config import ConfigError, config_from_dict, default_config, summary as config_summary
-from aof_watch.detectors.cve import (
+from adf_sentinel.cli import main as cli_main
+from adf_sentinel.config import ConfigError, config_from_dict, default_config, summary as config_summary
+from adf_sentinel.detectors.cve import (
     CveDetector,
     CveRuleError,
     CveRuleTable,
@@ -20,10 +20,10 @@ from aof_watch.detectors.cve import (
     load_cve_rules,
     parse_cve_doc,
 )
-from aof_watch.detectors.fingerprint import UATable
-from aof_watch.engine import Engine
-from aof_watch.kev import KevCache, KevError, default_kev_fetch, load_kev_cache, sync_kev
-from aof_watch.model import AlertEvent, Event, LivenessEvent
+from adf_sentinel.detectors.fingerprint import UATable
+from adf_sentinel.engine import Engine
+from adf_sentinel.kev import KevCache, KevError, default_kev_fetch, load_kev_cache, sync_kev
+from adf_sentinel.model import AlertEvent, Event, LivenessEvent
 
 
 def _ev(
@@ -132,7 +132,7 @@ class TestCveRulesLoading(unittest.TestCase):
 
     def test_missing_cve_rules_dir_raises_config_error(self) -> None:
         with self.assertRaises(ConfigError) as ctx:
-            default_config(detect={"cve_rules_dir": "/nonexistent/aofw-cve-rules-dir"})
+            default_config(detect={"cve_rules_dir": "/nonexistent/adfs-cve-rules-dir"})
         self.assertTrue(any("cve_rules_dir" in e for e in ctx.exception.errors))
 
     def test_body_and_header_regex_validation_and_missing_all_three_errors(self) -> None:
@@ -242,7 +242,7 @@ class TestCveMatchingAndDetector(unittest.TestCase):
         self.assertEqual(f.key, "cve|app|203.0.113.50|CVE-2026-105519")
         self.assertEqual(
             f.detections,
-            [{"rule": "aofw:cve:CVE-2026-105519", "msg": "IIS path/query desync \u2014 CVE-2026-105519", "count": 1}],
+            [{"rule": "adfs:cve:CVE-2026-105519", "msg": "IIS path/query desync \u2014 CVE-2026-105519", "count": 1}],
         )
         self.assertEqual(f.features["cve"], "CVE-2026-105519")
         self.assertEqual(f.features["name"], "IIS path/query desync")
@@ -627,7 +627,7 @@ class TestKevSyncAndCLI(unittest.TestCase):
 
             # CLI kev sync with mocked network fetcher writes state_dir/kev.json.
             out = io.StringIO()
-            with mock.patch("aof_watch.kev.default_kev_fetch", return_value=fixture):
+            with mock.patch("adf_sentinel.kev.default_kev_fetch", return_value=fixture):
                 with contextlib.redirect_stdout(out):
                     rc = cli_main(["kev", "sync", "-c", cfg_path])
             self.assertEqual(rc, 0)

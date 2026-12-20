@@ -5,10 +5,10 @@ from __future__ import annotations
 import json
 import unittest
 
-from aof_watch.config import AccessLogCfg, default_config
-from aof_watch.entity import TrustedProxies
-from aof_watch.ingest.parsers import AccessLogParser, EveParser, ParseError
-from aof_watch.model import AlertEvent, Event, LivenessEvent
+from adf_sentinel.config import AccessLogCfg, default_config
+from adf_sentinel.entity import TrustedProxies
+from adf_sentinel.ingest.parsers import AccessLogParser, EveParser, ParseError
+from adf_sentinel.model import AlertEvent, Event, LivenessEvent
 
 
 class TestAccessLogParser(unittest.TestCase):
@@ -332,7 +332,7 @@ class TestEveParser(unittest.TestCase):
             "alert": {
                 "signature": "Custom RCE Output",
                 "signature_id": 9999999,
-                "metadata": {"aofw_category": ["exploit-success"], "aofw_severity": ["critical"]},
+                "metadata": {"adfs_category": ["exploit-success"], "adfs_severity": ["critical"]},
             },
         }))
         self.assertIsInstance(a1, AlertEvent)

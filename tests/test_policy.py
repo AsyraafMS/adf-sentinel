@@ -6,9 +6,9 @@ import os
 import tempfile
 import unittest
 
-from aof_watch.config import default_config
-from aof_watch.model import Finding
-from aof_watch.policy import Policy
+from adf_sentinel.config import default_config
+from adf_sentinel.model import Finding
+from adf_sentinel.policy import Policy
 
 
 def _finding(key: str = "recon|app|1.2.3.4", sev: str = "medium", ts: float = 1000.0,

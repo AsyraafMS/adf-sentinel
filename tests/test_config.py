@@ -6,7 +6,7 @@ import os
 import tempfile
 import unittest
 
-from aof_watch.config import ConfigError, config_from_dict, load_config, summary
+from adf_sentinel.config import ConfigError, config_from_dict, load_config, summary
 
 
 class TestConfig(unittest.TestCase):
@@ -70,34 +70,34 @@ class TestConfig(unittest.TestCase):
         self.assertIn("allowed_actions", joined)
 
     def test_env_placeholder_resolution_and_enabled_channel_error(self) -> None:
-        os.environ["AOFW_TEST_WEBHOOK_URL"] = "https://hooks.example.org/test"
-        os.environ["AOFW_TEST_SECRET"] = "s3cr3t"
+        os.environ["ADFS_TEST_WEBHOOK_URL"] = "https://hooks.example.org/test"
+        os.environ["ADFS_TEST_SECRET"] = "s3cr3t"
         try:
             cfg = config_from_dict({
                 "notify": [{
                     "name": "wh", "type": "webhook", "enabled": True,
-                    "url": "${AOFW_TEST_WEBHOOK_URL}", "secret": "${AOFW_TEST_SECRET}",
+                    "url": "${ADFS_TEST_WEBHOOK_URL}", "secret": "${ADFS_TEST_SECRET}",
                 }],
             })
             self.assertEqual(cfg.notify[0].url, "https://hooks.example.org/test")
             self.assertEqual(cfg.notify[0].secret, "s3cr3t")
             s = summary(cfg)
             self.assertEqual(s["channels"][0]["secret"], "set")
-            self.assertIn("AOFW_TEST_WEBHOOK_URL", s["placeholders"]["resolved"])
+            self.assertIn("ADFS_TEST_WEBHOOK_URL", s["placeholders"]["resolved"])
         finally:
-            os.environ.pop("AOFW_TEST_WEBHOOK_URL", None)
-            os.environ.pop("AOFW_TEST_SECRET", None)
+            os.environ.pop("ADFS_TEST_WEBHOOK_URL", None)
+            os.environ.pop("ADFS_TEST_SECRET", None)
 
         # Unresolved placeholder in enabled channel must fail.
-        os.environ.pop("AOFW_UNSET_VAR", None)
+        os.environ.pop("ADFS_UNSET_VAR", None)
         with self.assertRaises(ConfigError) as ctx:
             config_from_dict({
                 "notify": [{
                     "name": "wh", "type": "webhook", "enabled": True,
-                    "url": "${AOFW_UNSET_VAR}",
+                    "url": "${ADFS_UNSET_VAR}",
                 }],
             })
-        self.assertTrue(any("AOFW_UNSET_VAR" in e for e in ctx.exception.errors))
+        self.assertTrue(any("ADFS_UNSET_VAR" in e for e in ctx.exception.errors))
 
     def test_webhook_requires_https_when_enabled(self) -> None:
         with self.assertRaises(ConfigError) as ctx:
