@@ -4,15 +4,15 @@ from __future__ import annotations
 
 import unittest
 
-from aof_watch.config import default_config
-from aof_watch.detectors.auth import AuthDetector
-from aof_watch.detectors.campaign import CampaignDetector, pause_dispersion
-from aof_watch.detectors.fingerprint import FingerprintDetector, UATable
-from aof_watch.detectors.health import HealthDetector
-from aof_watch.detectors.patterns import PatternsDetector, match_patterns
-from aof_watch.detectors.recon import ReconDetector
-from aof_watch.detectors.signature import SignatureDetector
-from aof_watch.model import AlertEvent, Event, LivenessEvent
+from adf_sentinel.config import default_config
+from adf_sentinel.detectors.auth import AuthDetector
+from adf_sentinel.detectors.campaign import CampaignDetector, pause_dispersion
+from adf_sentinel.detectors.fingerprint import FingerprintDetector, UATable
+from adf_sentinel.detectors.health import HealthDetector
+from adf_sentinel.detectors.patterns import PatternsDetector, match_patterns
+from adf_sentinel.detectors.recon import ReconDetector
+from adf_sentinel.detectors.signature import SignatureDetector
+from adf_sentinel.model import AlertEvent, Event, LivenessEvent
 
 
 def _ev(ts: float, path: str = "/", status: int = 200, ua: str = "Mozilla/5.0 Chrome/120.0",
@@ -220,7 +220,7 @@ class TestPatternsDetector(unittest.TestCase):
             self.assertEqual(f.severity, "medium")
             self.assertEqual(f.basis, "measured")
             self.assertEqual(f.key, f"pattern|app|198.51.100.5|{cls}")
-            self.assertEqual(f.detections[0]["rule"], f"aofw:pattern:{cls}")
+            self.assertEqual(f.detections[0]["rule"], f"adfs:pattern:{cls}")
             self.assertEqual(f.detections[0]["count"], 1)
             # Raw percent-encoded excerpt preserved in evidence, secret redacted.
             self.assertIn("%252e%252e", f.evidence[0]["path"])

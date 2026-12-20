@@ -9,12 +9,12 @@ import os
 import tempfile
 import unittest
 
-from aof_watch import ALERT_SCHEMA
-from aof_watch.cli import main as cli_main
-from aof_watch.clock import EventClock
-from aof_watch.config import default_config
-from aof_watch.evaluation.replay import replay_files, replay_lines
-from aof_watch.evaluation.score import score_window
+from adf_sentinel import ALERT_SCHEMA
+from adf_sentinel.cli import main as cli_main
+from adf_sentinel.clock import EventClock
+from adf_sentinel.config import default_config
+from adf_sentinel.evaluation.replay import replay_files, replay_lines
+from adf_sentinel.evaluation.score import score_window
 
 REQUIRED_ALERT_KEYS = {
     "schema", "id", "type", "created_utc", "severity", "category", "title", "basis",
@@ -69,9 +69,9 @@ class TestReplayAndCLI(unittest.TestCase):
             "dest_ip": "127.0.0.1",
             "dest_port": 8080,
             "alert": {
-                "signature": "AOFW RCE output",
+                "signature": "ADFS RCE output",
                 "signature_id": 9100003,
-                "metadata": {"aofw_category": ["exploit-success"], "aofw_severity": ["critical"]},
+                "metadata": {"adfs_category": ["exploit-success"], "adfs_severity": ["critical"]},
             },
             "http": {"http_method": "POST", "url": "/run?password=pwned", "status": 200},
         }))

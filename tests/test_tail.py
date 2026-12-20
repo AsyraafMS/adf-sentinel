@@ -7,7 +7,7 @@ import os
 import tempfile
 import unittest
 
-from aof_watch.ingest.tail import FileFollower
+from adf_sentinel.ingest.tail import FileFollower
 
 
 class TestFileFollower(unittest.TestCase):

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Similarity check between AOF Watch and another Python codebase (e.g. commandctrl/adf).
+"""Similarity check between ADF Sentinel and another Python codebase (e.g. commandctrl/adf).
 
 Read-only evidence for ``docs/credit-and-similarity.md``. Compares Python sources with
 line-level and sequence-level metrics; it does not modify anything.
 
-    python3 tools/similarity_check.py --ours aof_watch --theirs /path/to/adf
+    python3 tools/similarity_check.py --ours adf_sentinel --theirs /path/to/adf
 """
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ def normalised(p: pathlib.Path) -> list[str]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--ours", default="aof_watch")
+    ap.add_argument("--ours", default="adf_sentinel")
     ap.add_argument("--theirs", required=True)
     ap.add_argument("--min-line", type=int, default=20, help="ignore shorter lines")
     args = ap.parse_args()

@@ -7,15 +7,15 @@ import os
 import tempfile
 import unittest
 
-from aof_watch.config import ConfigError, config_from_dict, default_config
-from aof_watch.dashboard.data import build_summary
-from aof_watch.detectors.automation import AutomationDetector
-from aof_watch.detectors.base import ORDER
-from aof_watch.detectors.distributed import DistributedDetector
-from aof_watch.detectors.fingerprint import UATable
-from aof_watch.engine import Engine
-from aof_watch.evaluation.replay import replay_lines
-from aof_watch.model import CATEGORIES, AlertEvent, Event, LivenessEvent
+from adf_sentinel.config import ConfigError, config_from_dict, default_config
+from adf_sentinel.dashboard.data import build_summary
+from adf_sentinel.detectors.automation import AutomationDetector
+from adf_sentinel.detectors.base import ORDER
+from adf_sentinel.detectors.distributed import DistributedDetector
+from adf_sentinel.detectors.fingerprint import UATable
+from adf_sentinel.engine import Engine
+from adf_sentinel.evaluation.replay import replay_lines
+from adf_sentinel.model import CATEGORIES, AlertEvent, Event, LivenessEvent
 
 
 def _ev(
@@ -75,7 +75,7 @@ class TestDistributedDetector(unittest.TestCase):
         self.assertIn("Distributed reconnaissance against app:", f.title)
         self.assertIn("3 sources", f.title)
         self.assertIn("15 paths", f.title)
-        self.assertEqual(f.detections[0]["rule"], "aofw:distributed")
+        self.assertEqual(f.detections[0]["rule"], "adfs:distributed")
         self.assertEqual(f.features["sources"], 3)
         self.assertEqual(f.features["paths"], 15)
         self.assertEqual(f.features["window_s"], 300.0)
@@ -249,7 +249,7 @@ class TestAutomationDetector(unittest.TestCase):
         self.assertIn("Automated client behaviour: 25 requests", f.title)
         self.assertIn("no static assets", f.title)
         self.assertIn("8 distinct paths against app in 60s", f.title)
-        self.assertEqual(f.detections[0]["rule"], "aofw:automation")
+        self.assertEqual(f.detections[0]["rule"], "adfs:automation")
         self.assertEqual(
             f.features,
             {"requests": 25, "distinct_paths": 8, "static_requests": 0, "window_s": 60.0},

@@ -1,0 +1,63 @@
+# Fallback mapping: Suricata signature_id -> ADF Sentinel category / severity / title.
+#
+# The primary mechanism is rule metadata, which travels with the rule:
+#
+#   alert http any any -> $HOME_NET any (msg:"ADFS RCE output in response"; ...
+#       metadata: adfs_category exploit-success, adfs_severity critical; sid:9100003; rev:1;)
+#
+# This table is consulted only when a rule carries no adfs_* metadata. Categories:
+#   attack-attempt  (default severity medium) — an exploit was tried
+#   vuln-confirmed  (default severity high)   — the target responded as vulnerable
+#   exploit-success (default severity critical) — evidence the attack worked
+#
+# The entries below are the example local rules referenced in the README (sid range
+# 9100000-9100999 is reserved for ADF Sentinel examples). Add your own; unknown SIDs default
+# to attack-attempt / medium.
+
+[[signature]]
+sid = 9100001
+category = "attack-attempt"
+severity = "medium"
+title = "SQL injection probe"
+
+[[signature]]
+sid = 9100002
+category = "attack-attempt"
+severity = "medium"
+title = "Path traversal probe"
+
+[[signature]]
+sid = 9100003
+category = "exploit-success"
+severity = "critical"
+title = "Command execution output in HTTP response"
+
+[[signature]]
+sid = 9100004
+category = "vuln-confirmed"
+severity = "high"
+title = "Database error disclosure in HTTP response"
+
+[[signature]]
+sid = 9100005
+category = "attack-attempt"
+severity = "medium"
+title = "Template injection probe"
+
+[[signature]]
+sid = 9100006
+category = "exploit-success"
+severity = "critical"
+title = "/etc/passwd contents in HTTP response"
+
+[[signature]]
+sid = 9100007
+category = "attack-attempt"
+severity = "medium"
+title = "OS command injection probe"
+
+[[signature]]
+sid = 9100008
+category = "vuln-confirmed"
+severity = "high"
+title = "Directory listing exposed"

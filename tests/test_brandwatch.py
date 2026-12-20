@@ -1,4 +1,4 @@
-"""Offline unit, integration, and CLI tests for AOF Watch brandwatch (no sockets)."""
+"""Offline unit, integration, and CLI tests for ADF Sentinel brandwatch (no sockets)."""
 
 from __future__ import annotations
 
@@ -13,14 +13,14 @@ import urllib.error
 from typing import Any
 from unittest import mock
 
-from aof_watch import ALERT_SCHEMA
-from aof_watch.brandwatch.candidates import (
+from adf_sentinel import ALERT_SCHEMA
+from adf_sentinel.brandwatch.candidates import (
     generate_candidates,
     generate_candidates_for_domains,
     is_valid_domain,
     is_valid_label,
 )
-from aof_watch.brandwatch.enrich import (
+from adf_sentinel.brandwatch.enrich import (
     EnrichmentError,
     SsrfBlockedError,
     Transport,
@@ -35,12 +35,12 @@ from aof_watch.brandwatch.enrich import (
     safe_http_fetch,
     tls as enrich_tls,
 )
-from aof_watch.brandwatch.runner import BrandwatchError, load_state, run_brandwatch
-from aof_watch.brandwatch.scoring import WEIGHTS, score_candidate, score_to_severity
-from aof_watch.cli import main as cli_main
-from aof_watch.config import default_config
-from aof_watch.dashboard.data import build_alerts, build_summary
-from aof_watch.policy import Policy
+from adf_sentinel.brandwatch.runner import BrandwatchError, load_state, run_brandwatch
+from adf_sentinel.brandwatch.scoring import WEIGHTS, score_candidate, score_to_severity
+from adf_sentinel.cli import main as cli_main
+from adf_sentinel.config import default_config
+from adf_sentinel.dashboard.data import build_alerts, build_summary
+from adf_sentinel.policy import Policy
 
 REQUIRED_ALERT_KEYS = {
     "schema", "id", "type", "created_utc", "severity", "category", "title", "basis",
@@ -628,7 +628,7 @@ class TestRunnerAndCLI(unittest.TestCase):
             self.assertEqual(phish["source"]["ip"], "93.184.216.99")
             self.assertEqual(phish["source"]["entity"], "asyraafms-login.com")
             self.assertIn("asyraafms-login.com", phish["title"])
-            self.assertEqual(phish["detections"][0]["rule"], "aofw:brandwatch")
+            self.assertEqual(phish["detections"][0]["rule"], "adfs:brandwatch")
             self.assertEqual(phish["features"]["candidate_of"], "asyraafms.com")
             self.assertGreaterEqual(phish["features"]["score"], 0.60)
             self.assertTrue(phish["evidence"][0]["password_form"])
@@ -720,7 +720,7 @@ class TestRunnerAndCLI(unittest.TestCase):
                         "name": "remote-wh",
                         "type": "webhook",
                         "enabled": True,
-                        "url": "https://hooks.example.org/aofw",
+                        "url": "https://hooks.example.org/adfs",
                         "min_severity": "medium",
                     },
                 ],
@@ -795,7 +795,7 @@ class TestRunnerAndCLI(unittest.TestCase):
 
             clock = [1_797_379_200.0]
             fake_transport = self._make_fake_env(clock_box=clock, phish_severity_mode={})
-            with mock.patch("aof_watch.brandwatch.runner.Transport", return_value=fake_transport):
+            with mock.patch("adf_sentinel.brandwatch.runner.Transport", return_value=fake_transport):
                 out, err = io.StringIO(), io.StringIO()
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                     rc = cli_main(["brandwatch", "-c", cfg_with_dom, "--no-notify"])

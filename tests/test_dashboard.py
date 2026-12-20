@@ -1,4 +1,4 @@
-"""Unit and end-to-end HTTP tests for the AOF Watch trends dashboard."""
+"""Unit and end-to-end HTTP tests for the ADF Sentinel trends dashboard."""
 
 from __future__ import annotations
 
@@ -11,10 +11,10 @@ import threading
 import unittest
 from typing import Any
 
-from aof_watch import ALERT_SCHEMA
-from aof_watch.cli import build_parser, main as cli_main
-from aof_watch.config import default_config
-from aof_watch.dashboard.server import (
+from adf_sentinel import ALERT_SCHEMA
+from adf_sentinel.cli import build_parser, main as cli_main
+from adf_sentinel.config import default_config
+from adf_sentinel.dashboard.server import (
     CSP_HEADER,
     MAX_TIMESERIES_POINTS,
     BadRequestError,
@@ -30,7 +30,7 @@ from aof_watch.dashboard.server import (
     load_alert_file,
     parse_range,
 )
-from aof_watch.model import iso, parse_ts
+from adf_sentinel.model import iso, parse_ts
 
 
 def _make_alert(
@@ -134,7 +134,7 @@ class TestDashboardAggregation(unittest.TestCase):
                 "",
                 "{not json at all",
                 "[1, 2, 3]",
-                _make_alert("2026-12-15T10:00:00Z", schema="aofw.alert/v2"),
+                _make_alert("2026-12-15T10:00:00Z", schema="adfs.alert/v2"),
                 {"schema": ALERT_SCHEMA, "category": "recon", "severity": "medium", "created_utc": "bad-ts"},
                 {"unrelated": True},
                 _make_alert("2026-12-15T10:01:00Z", alert_id="good1"),
@@ -326,7 +326,7 @@ class TestDashboardHTTP(unittest.TestCase):
 
         _write_jsonl(self.alerts_path, [
             "corrupt json line",
-            _make_alert("2026-12-15T09:00:00Z", schema="aofw.alert/v99", alert_id="badver"),
+            _make_alert("2026-12-15T09:00:00Z", schema="adfs.alert/v99", alert_id="badver"),
             _make_alert(
                 "2026-12-15T10:15:00Z", severity="medium", category="recon",
                 title="<script>alert(1)</script> recon sweep", source="203.0.113.5",
@@ -398,7 +398,7 @@ class TestDashboardHTTP(unittest.TestCase):
         self.assertEqual(headers["content-security-policy"], CSP_HEADER)
         self.assertEqual(headers["x-content-type-options"], "nosniff")
         html_text = body.decode("utf-8")
-        self.assertIn("AOF Watch", html_text)
+        self.assertIn("ADF Sentinel", html_text)
         self.assertIn('<script src="/static/app.js"', html_text)
         self.assertNotIn("<script>alert(1)</script>", html_text)
 
@@ -522,7 +522,7 @@ class TestDashboardCLI(unittest.TestCase):
     def test_cli_arg_parsing_and_invalid_port(self) -> None:
         parser = build_parser()
         args = parser.parse_args([
-            "dashboard", "-c", "examples/aof-watch.toml",
+            "dashboard", "-c", "examples/adf-sentinel.toml",
             "--host", "127.0.0.1", "--port", "0",
             "--alerts", "a.jsonl", "--alerts", "b.jsonl",
         ])
@@ -534,20 +534,20 @@ class TestDashboardCLI(unittest.TestCase):
         err = io.StringIO()
         import contextlib
         with contextlib.redirect_stderr(err):
-            rc = cli_main(["dashboard", "-c", "examples/aof-watch.toml", "--port", "70000"])
+            rc = cli_main(["dashboard", "-c", "examples/adf-sentinel.toml", "--port", "70000"])
         self.assertEqual(rc, 2)
         self.assertFalse(json.loads(err.getvalue())["ok"])
 
     def test_run_server_prints_url_and_warns_non_loopback(self) -> None:
         from unittest import mock
-        from aof_watch.dashboard.server import run_server
+        from adf_sentinel.dashboard.server import run_server
 
         with tempfile.TemporaryDirectory() as td:
             cfg = default_config(base_dir=td)
             out, err = io.StringIO(), io.StringIO()
 
             # Loopback: no warning, prints bound ephemeral port URL, exits cleanly on KeyboardInterrupt.
-            with mock.patch("aof_watch.dashboard.server.DashboardServer.serve_forever", side_effect=KeyboardInterrupt):
+            with mock.patch("adf_sentinel.dashboard.server.DashboardServer.serve_forever", side_effect=KeyboardInterrupt):
                 rc = run_server(cfg, host="127.0.0.1", port=0, out=out, err=err)
             self.assertEqual(rc, 0)
             self.assertEqual(err.getvalue(), "")
@@ -559,7 +559,7 @@ class TestDashboardCLI(unittest.TestCase):
             fake_srv = mock.MagicMock()
             fake_srv.server_address = ("0.0.0.0", 9876)
             fake_srv.serve_forever.side_effect = KeyboardInterrupt
-            with mock.patch("aof_watch.dashboard.server.create_server", return_value=fake_srv):
+            with mock.patch("adf_sentinel.dashboard.server.create_server", return_value=fake_srv):
                 rc2 = run_server(cfg, host="0.0.0.0", port=0, out=out2, err=err2)
             self.assertEqual(rc2, 0)
             self.assertIn("WARNING", err2.getvalue())

@@ -12,8 +12,8 @@ import unittest
 import urllib.error
 import urllib.request
 
-from aof_watch.config import NotifyCfg
-from aof_watch.notify.channels import (
+from adf_sentinel.config import NotifyCfg
+from adf_sentinel.notify.channels import (
     DeliveryError,
     FileChannel,
     Outbox,
@@ -24,12 +24,12 @@ from aof_watch.notify.channels import (
     format_slack_text,
     sign_payload,
 )
-from aof_watch.policy import DecisionLog
+from adf_sentinel.policy import DecisionLog
 
 
 def _sample_alert(sev: str = "high", cat: str = "campaign", outbound: bool = True) -> dict:
     return {
-        "schema": "aofw.alert/v1",
+        "schema": "adfs.alert/v1",
         "id": "0123456789abcdef",
         "type": "new",
         "created_utc": "2026-12-15T12:00:00Z",
@@ -75,7 +75,7 @@ class TestChannelsAndOutbox(unittest.TestCase):
             captured.append((url, body, headers, timeout_s))
             return 200
 
-        cfg = NotifyCfg(name="wh", type="webhook", url="https://hooks.example.org/aofw",
+        cfg = NotifyCfg(name="wh", type="webhook", url="https://hooks.example.org/adfs",
                         secret="super-secret", timeout_s=3.0)
         ch = WebhookChannel(cfg, poster=fake_post, clock_fn=lambda: 1700000000.0)
         alert = _sample_alert()
@@ -83,11 +83,11 @@ class TestChannelsAndOutbox(unittest.TestCase):
 
         self.assertEqual(len(captured), 1)
         url, body, headers, timeout_s = captured[0]
-        self.assertEqual(url, "https://hooks.example.org/aofw")
+        self.assertEqual(url, "https://hooks.example.org/adfs")
         self.assertEqual(timeout_s, 3.0)
-        self.assertEqual(headers["X-AOFW-Timestamp"], "1700000000")
+        self.assertEqual(headers["X-ADFS-Timestamp"], "1700000000")
         expected_sig = "sha256=" + hmac.new(b"super-secret", body, hashlib.sha256).hexdigest()
-        self.assertEqual(headers["X-AOFW-Signature"], expected_sig)
+        self.assertEqual(headers["X-ADFS-Signature"], expected_sig)
         self.assertEqual(sign_payload("super-secret", body), expected_sig)
 
     def test_webhook_refuses_http_and_redirects(self) -> None:

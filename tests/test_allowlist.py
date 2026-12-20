@@ -10,14 +10,14 @@ import os
 import tempfile
 import unittest
 
-from aof_watch.allowlist import Allowlist, AllowlistEntry, parse_expires_utc
-from aof_watch.cli import main as cli_main
-from aof_watch.config import ConfigError, config_from_dict, default_config, load_config, summary
-from aof_watch.engine import Engine, run_live
-from aof_watch.evaluation.replay import replay_files, replay_lines
-from aof_watch.evaluation.score import score_window
-from aof_watch.model import Event, Finding, parse_ts
-from aof_watch.policy import DecisionLog
+from adf_sentinel.allowlist import Allowlist, AllowlistEntry, parse_expires_utc
+from adf_sentinel.cli import main as cli_main
+from adf_sentinel.config import ConfigError, config_from_dict, default_config, load_config, summary
+from adf_sentinel.engine import Engine, run_live
+from adf_sentinel.evaluation.replay import replay_files, replay_lines
+from adf_sentinel.evaluation.score import score_window
+from adf_sentinel.model import Event, Finding, parse_ts
+from adf_sentinel.policy import DecisionLog
 
 
 def _finding(
@@ -52,7 +52,7 @@ def _finding(
         asset=asset,
         src=src,
         entity=entity,
-        detections=[{"rule": "aofw:test", "msg": "test", "count": 1}],
+        detections=[{"rule": "adfs:test", "msg": "test", "count": 1}],
         evidence=ev_list,
     )
 
