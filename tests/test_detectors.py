@@ -852,5 +852,50 @@ class TestHealthDetector(unittest.TestCase):
         self.assertEqual(det.tick(5000.0), [])
 
 
+class TestAgenticFrameworkSignatures(unittest.TestCase):
+    """Fingerprints and probe markers from ThreatDefence's signatures + Corelight's ARTEX write-up."""
+
+    def test_framework_user_agents_classify_offensive(self) -> None:
+        tbl = UATable()
+        for ua in (
+            "artex-pentest/1.0", "ARTEX-worker/1.0", "artex-i21861-canary",
+            "Mozilla/5.0 ARTeX", "artex-canary-9f2a", "hexstrike-http-framework/1.0",
+            "HexStrike-BrowserAgent/1.0", "CyberStrikeAI/1.7.4", "CyberStrikeAI-WebShell/1.0",
+            "PentAGI/1.0", "norma/0.4", "ReconProbe/1.0", "Mozilla/5.0 (spa-api-recon)",
+        ):
+            name, cls = tbl.classify(ua)
+            self.assertEqual(cls, "offensive", ua)
+            self.assertNotEqual(name, "", ua)
+
+    def test_ai_assistant_clients_are_log_only(self) -> None:
+        tbl = UATable()
+        for ua in ("Claude-User (claude-code/2.0.1)", "QwenCode/0.1", "KimiCLI/1.2", "opencode/0.3", "agent-zero/0.9"):
+            name, cls = tbl.classify(ua)
+            self.assertEqual(name, "ai-agent-reader", ua)
+            self.assertEqual(cls, "other", ua)
+
+    def test_framework_probe_markers_and_ai_files(self) -> None:
+        cases = [
+            ("/.claude/.credentials.json", "", "", "sensitive-file"),
+            ("/.config/claude/.credentials.json", "", "", "sensitive-file"),
+            ("/.claude/settings.local.json", "", "", "sensitive-file"),
+            ("/.mcp.json", "", "", "sensitive-file"),
+            ("/.cursor/mcp.json", "", "", "sensitive-file"),
+            ("/.vscode/mcp.json", "", "", "sensitive-file"),
+            ("/api/probe", "", "id=zzz-nonexistent", "framework-probe"),
+            ("/upload", "", "OSPROBE_1234", "framework-probe"),
+            ("/callback", "code=aaaa&state=notvalidb64", "", "framework-probe"),
+            ("/api/auth", "token=eyJhbGciOiJub25lIn0.eyJzdWIiOiIxIn0.", "", "jwt-none"),
+            ("/api/x", "q=1 UNION SELECT 1 INTO OUTFILE '/tmp/x'", "", "sqli"),
+        ]
+        for path, query, body, expected in cases:
+            classes = {c for c, _ in match_patterns(path, query, body)}
+            self.assertIn(expected, classes, f"{path} {query} {body}")
+
+    def test_new_rules_do_not_hit_benign_requests(self) -> None:
+        for path, query in (("/api/v1/health", ""), ("/docs/intro", ""), ("/api/users", "page=2")):
+            self.assertEqual(match_patterns(path, query), [], f"unexpected hit on {path}?{query}")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -113,3 +113,70 @@ pattern = "\\{\\{\\s*(?:\\d+\\s*[*+\\-/]\\s*(?:\\d+|['\"]\\d+['\"])|['\"][^'\"]{
 name = "jndi-lookup"
 class = "ssti-jndi"
 pattern = '\$\{\s*(?:jndi\s*:|\$\{(?:lower|upper):)'
+
+
+# ----------------------------------------------------- framework-probe (agentic tooling)
+# Probe markers and account names reported for agentic offensive frameworks (ARTEX,
+# HexStrike, CyberStrikeAI). Values from ThreatDefence/agentic-attack-detections (MIT,
+# waf/signatures.yaml) and Corelight's ARTEX detection/hunting write-up (Nov 2026).
+[[pattern]]
+name = "artex-probe-marker"
+class = "framework-probe"
+pattern = 'artex[-_ ]?(?:write[-_]probe|probe[-_]|control[-_]marker)|artx_persist_ok'
+
+[[pattern]]
+name = "placeholder-probe-path"
+class = "framework-probe"
+pattern = 'zzz[-_]nonexistent|notexist[-_]xyz'
+
+[[pattern]]
+name = "hexstrike-xss-probe"
+class = "framework-probe"
+pattern = 'hexstrikexsstest123'
+
+[[pattern]]
+name = "oauth-callback-probe"
+class = "framework-probe"
+pattern = 'code=aaaa(?:&|%26)state=notvalidb64'
+
+[[pattern]]
+name = "artexprobe-account"
+class = "framework-probe"
+pattern = 'artexprobe'
+
+[[pattern]]
+name = "webshell-osprobe"
+class = "framework-probe"
+pattern = 'osprobe[_%]'
+
+# ------------------------------------------------------------------- jwt-none
+# Unsigned ("alg: none") JWT probes. Base64 is case-sensitive; this table is compiled
+# case-insensitively, so the case variants above are listed explicitly anyway.
+[[pattern]]
+name = "jwt-alg-none"
+class = "jwt-none"
+pattern = 'eyJhbGciOiJub25lI|eyJ0eXAiOiJKV1QiLCJhbGciOiJub25lI|eyJhbGciOiJOb25lI|eyJhbGciOiJOT05FI'
+
+# ------------------------------------------- AI assistant credential / MCP files
+# Files that AI coding assistants keep (Claude Code OAuth tokens + settings, MCP client
+# config for Claude Code / Cursor / VS Code). Scanners ask web servers for them.
+[[pattern]]
+name = "ai-assistant-credentials"
+class = "sensitive-file"
+pattern = '(?:^|/)(?:\.claude|\.config/claude)/\.credentials\.json(?=$|[/?&#\s])'
+
+[[pattern]]
+name = "ai-assistant-settings"
+class = "sensitive-file"
+pattern = '(?:^|/)\.claude/settings(?:\.local)?\.json(?=$|[/?&#\s])'
+
+[[pattern]]
+name = "mcp-client-config"
+class = "sensitive-file"
+pattern = '(?:^|/)(?:\.mcp\.json|\.mcp/config\.json|\.cursor/mcp(?:_config)?\.json|\.vscode/mcp\.json)(?=$|[/?&#\s])'
+
+# ----------------------------------------- SQL that writes files (DB-assisted webshell)
+[[pattern]]
+name = "sqli-file-write"
+class = "sqli"
+pattern = '\binto\s+(?:out|dump)file\b|\bgeneral_log_file\b|\bset\s+global\s+(?:general_log|log_output)\b'
