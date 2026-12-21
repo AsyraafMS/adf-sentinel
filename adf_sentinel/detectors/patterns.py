@@ -30,6 +30,8 @@ PATTERN_CLASSES: tuple[str, ...] = (
     "xss",
     "ssti-jndi",
     "null-byte",
+    "framework-probe",
+    "jwt-none",
 )
 MAX_PROBE = 4096
 

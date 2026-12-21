@@ -14,6 +14,73 @@
 #
 # An empty User-Agent is classified in code as name="empty-ua", class="scripted".
 
+# ------------------------------------------- agentic offensive frameworks
+# User-agents reported for agentic offensive frameworks (ARTEX, HexStrike, CyberStrikeAI,
+# PentAGI, ...). Values from ThreatDefence/agentic-attack-detections (MIT,
+# waf/signatures.yaml) and Corelight's ARTEX detection/hunting write-up (Nov 2026).
+# First match wins, so these sit above the generic scanner rows.
+[[ua]]
+name = "artex"
+pattern = "(?i)^artex[-_/]|artex[-_ ]?(?:canary|authorized[-_]pentest|recon)|mozilla/5\\.0 ?\\(?artex|\\bartex/1\\.0"
+class = "offensive"
+
+[[ua]]
+name = "hexstrike"
+pattern = "(?i)hexstrike"
+class = "offensive"
+
+[[ua]]
+name = "cyberstrikeai"
+pattern = "(?i)cyberstrike"
+class = "offensive"
+
+[[ua]]
+name = "pentagi"
+pattern = "(?i)^pentagi/|\\bpentagi\\b"
+class = "offensive"
+
+[[ua]]
+name = "scopeweaver"
+pattern = "(?i)scopeweaver"
+class = "offensive"
+
+[[ua]]
+name = "antifox"
+pattern = "(?i)antifox"
+class = "offensive"
+
+[[ua]]
+name = "spa-api-recon"
+pattern = "(?i)spa-api-recon"
+class = "offensive"
+
+[[ua]]
+name = "reconprobe"
+pattern = "(?i)reconprobe"
+class = "offensive"
+
+[[ua]]
+name = "norma"
+pattern = "(?i)^norma/"
+class = "offensive"
+
+[[ua]]
+name = "azure-toolkit"
+pattern = "(?i)azure-toolkit/1\\.0"
+class = "offensive"
+
+[[ua]]
+name = "compatible-exploit"
+pattern = "(?i)mozilla/5\\.0 \\(compatible exploit\\)"
+class = "offensive"
+
+# --------------------------------------------- AI assistant clients (log only)
+# Dual-use AI coding / agent clients: class "other" -> classified, no alert raised.
+[[ua]]
+name = "ai-agent-reader"
+pattern = "(?i)claude-user \\(claude-code/|^qwencode/|^kimicli/|^opencode/|^agent-zero/"
+class = "other"
+
 # ----------------------------------------------------------------- offensive
 [[ua]]
 name = "sqlmap"
