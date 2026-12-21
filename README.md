@@ -1,6 +1,14 @@
 # ADF Sentinel
 
-**ADF Sentinel** is a zero-dependency, Python 3.11+ detection-and-notification framework that watches local HTTP access logs and optional Suricata `eve.json` telemetry for signs of **agentic offensive framework** (AOF) activity — LLM-driven attackers that plan, run scanners, read output, pause to reason, switch tools, and progress from reconnaissance to authentication abuse and exploitation. Phase 1 is strictly **notify-only**: it never modifies firewall rules, never blocks traffic, and emits structured `adfs.alert/v1` notifications for a human responder.
+[![CI](https://github.com/AsyraafMS/adf-sentinel/actions/workflows/ci.yml/badge.svg)](https://github.com/AsyraafMS/adf-sentinel/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
+
+**ADF Sentinel** (formerly *AOF Watch*) is a zero-dependency, Python 3.11+ detection-and-notification framework that watches local HTTP access logs and optional Suricata `eve.json` telemetry for signs of **agentic offensive framework** (AOF) activity — LLM-driven attackers that plan, run scanners, read output, pause to reason, switch tools, and progress from reconnaissance to authentication abuse and exploitation. Phase 1 is strictly **notify-only**: it never modifies firewall rules, never blocks traffic, and emits structured `adfs.alert/v1` notifications for a human responder.
+
+**Status**: early-stage research tool (v1.1, notify-only). The labelled corpus is synthetic and detection content is best-effort — run it as a passive sensor beside logs you already collect, not as a control.
+
+Docs: [`docs/live-validation.md`](docs/live-validation.md) (a live run: 30-command AI attack against a staging app, first alert at 103 s) · [`docs/credit-and-similarity.md`](docs/credit-and-similarity.md) (prior-art credit and similarity check)
 
 ## How it works
 
@@ -377,6 +385,17 @@ python3 -m adf_sentinel dashboard -c examples/adf-sentinel.toml --port 0 --alert
 - **Read-only & loopback by default**: binds `127.0.0.1:8787` by default and rejects non-`GET`/`HEAD` requests with `405`. Binding to a non-loopback `--host` prints a stderr warning because alert and telemetry data is sensitive; keep the server on loopback (or behind an authenticated reverse proxy / SSH tunnel).
 - **Resilient per-request reads**: files are read on demand (up to the last 50,000 lines per file), tolerating missing files, empty files, malformed JSON lines, and unknown alert schemas without returning `500`.
 - **Strict CSP & XSS defence**: `/` serves `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'` and `X-Content-Type-Options: nosniff`; all attacker-controlled alert strings are sanitised/redacted server-side and inserted exclusively via `textContent` on the client.
+
+## What's new in v1.1
+
+- **Agentic-framework fingerprints**: `artex`, `hexstrike`, `cyberstrikeai`, `pentagi`, `scopeweaver`, `antifox`, `spa-api-recon`, `reconprobe`, `norma`, `azure-toolkit` User-Agents (`tool-fingerprint`, class `offensive`) plus log-only `ai-agent-reader` clients (class `other`: Claude Code, QwenCode, KimiCLI, opencode, agent-zero) — values from [ThreatDefence/agentic-attack-detections](https://github.com/ThreatDefence/agentic-attack-detections) (MIT) and Corelight's ARTEX detection/hunting write-up.
+- **New URI-pattern classes**: `framework-probe` (`artex-probe-…`, `zzz-nonexistent`, `OSPROBE_`, OAuth-callback probe, `ArtexProbe`) and `jwt-none` (unsigned `alg:none` JWTs). `sensitive-file` gains AI-assistant credential / MCP config paths (`.claude/.credentials.json`, `.claude/settings*.json`, `.mcp.json`, `.cursor/mcp*.json`, `.vscode/mcp.json`); `sqli` gains `sqli-file-write` (`INTO OUTFILE`, `general_log_file`, `SET GLOBAL general_log`).
+- **Renamed** from AOF Watch: package `adf_sentinel`, schema `adfs.alert/v1`, headers `X-ADFS-*`, metadata `adfs_*` (ADF rule-pack `adf_*` metadata is still accepted).
+
+## What's new in v1.0
+
+- **Metronome penalty for `campaign`**: `≥ 3` inter-episode gaps with `pause_cv < campaign_metronome_cv` (0.15) multiply `think_time_pauses` by `campaign_metronome_penalty` (0.25), so fixed-cadence cron/DAST loops are not mistaken for think-time. New eval scenario `15_cron_metronome_two_stage`.
+- **Campaign analysis throttle**: at most one `analyse()` per second per entity once its window holds more than 300 events — the 19.6k-event lab replay went from >180 s to ~9 s.
 
 ## What's new in v0.9
 
